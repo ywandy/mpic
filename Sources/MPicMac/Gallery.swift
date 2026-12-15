@@ -30,125 +30,205 @@ struct Welcome: View {
     }
 }
 
+
 struct Gallery: View {
-    let model: LibraryModel
+    @Bindable var model: LibraryModel
+    @FocusState private var searching: Bool
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-            Divider()
+            if model.sidebarVisible {
+                LibrarySidebar(model: model)
+                Divider()
+            }
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Text(model.folder?.lastPathComponent ?? "图库").font(.title2.bold()).lineLimit(1)
-                        .truncationMode(.middle).help(model.folder?.path ?? "")
-                    Text("\(model.selection.files.count) 项").foregroundStyle(Palette.muted).fixedSize()
-                    Spacer()
-                    ToolButton("刷新目录  ⌘R", "arrow.clockwise", action: model.refresh)
-                    ToolButton("打开文件  ⌘O", "photo.on.rectangle", action: model.chooseFile)
+                header
+                typeBar
+                Divider()
+                if let message = model.folderError {
+                    HStack {
+                        Label(message, systemImage: "exclamationmark.triangle").lineLimit(2)
+                        Spacer()
+                        Button("重试", action: model.refresh)
+                        Button("选择位置…", action: model.chooseFolders)
+                    }.padding(12).background(Palette.panel)
                 }
-                .frame(height: 64).padding(.horizontal, 20)
-                if model.scan != nil {
-                    ProgressView("正在读取目录…").frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if model.selection.files.isEmpty {
+                if model.selection.files.isEmpty {
                     emptyState
                 } else {
-                    grid
+                    GalleryGrid(model: model)
+                        .simultaneousGesture(TapGesture().onEnded { searching = false })
                 }
+                Divider()
+                footer
             }
         }
+        .onChange(of: model.focusSearch, initial: true) {
+            if model.focusSearch { searching = true; model.focusSearch = false }
+        }
+        .onChange(of: model.folder) { searching = false }
+        .onChange(of: model.quick) { searching = false }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 32, height: 32).accessibilityHidden(true)
-                Text("mpic").font(.system(size: 19, weight: .semibold, design: .rounded))
-            }.padding(.leading, 5).padding(.top, 36).padding(.bottom, 20)
-            Text("图库文件夹").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted).padding(.leading, 10)
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    if let folder = model.folder, !model.folders.contains(folder) {
-                        folderRow(folder, temporary: true)
-                        Button("加入图库") { model.add([folder]) }.padding(.bottom, 10)
+    private var header: some View {
+        HStack(spacing: 8) {
+            ToolButton("切换侧栏  ⌃⌘S", "sidebar.left") { model.sidebarVisible.toggle() }
+            if let folder = model.folder {
+                Menu {
+                    ForEach(ancestors(of: folder), id: \.self) { parent in
+                        Button(parent.lastPathComponent) { model.browse(parent) }
                     }
-                    ForEach(model.folders, id: \.self) { folder in folderRow(folder, temporary: false) }
+                    Divider()
+                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                } label: {
+                    Text(model.title).font(.system(size: 17, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                }.menuStyle(.borderlessButton).frame(maxWidth: 210, alignment: .leading).help(folder.path)
+            } else {
+                Text(model.hasSource ? model.title : "图库").font(.title2.bold()).lineLimit(1)
+            }
+            Text("\(model.selection.files.count) 项").foregroundStyle(Palette.muted).fixedSize()
+            Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted).accessibilityHidden(true)
+                TextField("搜索文件名", text: $model.query.text)
+                    .textFieldStyle(.plain).focused($searching).accessibilityLabel("搜索当前范围的文件名")
+                    .onSubmit { searching = false }
+                    .onExitCommand { model.query.text = ""; searching = false }
+                if !model.query.text.isEmpty {
+                    Button { model.query.text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).accessibilityLabel("清空搜索")
                 }
             }
-            Divider()
-            HStack {
-                Button(action: model.chooseFolders) {
-                    Label("添加文件夹", systemImage: "folder.badge.plus").frame(height: 36)
-                }.buttonStyle(.plain).help("添加文件夹  ⇧⌘O")
-                Spacer()
-                ToolButton("默认打开方式  ⌘,", "gearshape") { model.settingsVisible = true }
-            }.padding(.leading, 8)
-        }
-        .padding(.horizontal, 12).padding(.bottom, 12).frame(width: 210).background(Palette.panel)
+            .padding(.horizontal, 9).frame(minWidth: 112, idealWidth: 186, maxWidth: 228, minHeight: 31)
+            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).stroke(searching ? Palette.accent : Palette.line) }
+            ToolButton("筛选", "line.3.horizontal.decrease.circle", active: model.query.activeCount > 0) {
+                model.showDetailsFilter = true
+                model.requestMetadata(force: true)
+            }.popover(isPresented: $model.showDetailsFilter) { GalleryFilters(model: model) }
+            Menu {
+                Picker("排序方式", selection: $model.query.sort) {
+                    Text("默认顺序").tag(GallerySort?.none)
+                    ForEach(GallerySort.allCases, id: \.self) { sort in Text(sort.rawValue).tag(Optional(sort)) }
+                }
+                Divider()
+                Picker("方向", selection: $model.query.descending) {
+                    Text("升序").tag(false)
+                    Text("降序").tag(true)
+                }.disabled(model.query.sort == nil)
+            } label: {
+                Image(systemName: model.query.descending ? "arrow.down.to.line" : "arrow.up.arrow.down")
+                    .font(.system(size: 15)).frame(width: 27, height: 30)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("排序方式").accessibilityLabel("排序方式")
+            Picker("布局", selection: $model.waterfall) {
+                Image(systemName: "square.grid.2x2").tag(false).help("网格").accessibilityLabel("网格")
+                Image(systemName: "rectangle.split.3x1").tag(true).help("瀑布流").accessibilityLabel("瀑布流")
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 76)
+        }.padding(.leading, model.sidebarVisible ? 12 : 84).padding(.trailing, 18).frame(height: 58)
     }
 
-    private func folderRow(_ folder: URL, temporary: Bool) -> some View {
-        let selected = model.folder == folder
-        return Button { model.browse(folder) } label: {
-            HStack(spacing: 9) {
-                Image(systemName: selected ? "folder.fill" : "folder").foregroundStyle(selected ? Palette.accent : Palette.muted)
-                Text(folder.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                if temporary { Text("临时").font(.caption).foregroundStyle(Palette.muted) }
+    private func ancestors(of folder: URL) -> [URL] {
+        var result = [folder]
+        var current = folder
+        while current.path != "/", !model.folders.contains(current) {
+            let parent = current.deletingLastPathComponent()
+            guard parent != current, model.isInLibrary(parent) else { break }
+            result.append(parent)
+            current = parent
+        }
+        return result
+    }
+
+    private var typeBar: some View {
+        HStack(spacing: 5) {
+            ForEach(GalleryKind.allCases, id: \.self) { kind in
+                let active = model.query.kind == kind
+                Button { model.query.kind = kind } label: {
+                    Text(kind.rawValue).font(.system(size: 12, weight: active ? .semibold : .regular))
+                        .padding(.horizontal, 11).frame(height: 26)
+                        .foregroundStyle(active ? Palette.accent : Palette.muted)
+                        .background(active ? Palette.accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
             }
-            .padding(.horizontal, 10).frame(height: 38).contentShape(Rectangle())
-            .background(selected ? Palette.line : .clear, in: RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain).help(folder.path).accessibilityAddTraits(selected ? .isSelected : [])
-        .contextMenu {
-            Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-            if !temporary { Button("从图库移除（保留文件）") { model.remove(folder) } }
-        }
+            if model.query.activeCount > 0 {
+                Button("清除筛选 (\(model.query.activeCount))") { model.query = GalleryQuery() }
+                    .buttonStyle(.plain).foregroundStyle(Palette.accent).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if model.scan != nil {
+                ProgressView().controlSize(.small)
+                Button("停止", action: model.cancelScan).controlSize(.small)
+            } else if model.metadataTask != nil {
+                ProgressView().controlSize(.small).help("正在读取文件和拍摄信息")
+            }
+            if model.folder != nil {
+                Toggle("包含子文件夹", isOn: Binding(get: { model.recursive }, set: { model.setRecursive($0) }))
+                    .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(Palette.muted).fixedSize()
+            }
+            ToolButton("刷新  ⌘R", "arrow.clockwise", action: model.refresh)
+        }.padding(.horizontal, 18).padding(.bottom, 7)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: model.folderError == nil ? "photo.on.rectangle.angled" : "folder.badge.questionmark")
-                .font(.system(size: 40, weight: .light)).foregroundStyle(Palette.muted).accessibilityHidden(true)
-            Text(model.folderError ?? "此文件夹中没有支持的图片或视频").multilineTextAlignment(.center)
-            HStack {
-                Button("刷新", action: model.refresh)
+        let filtered = model.query.activeCount > 0 || model.query.kind != .all || !model.query.text.isEmpty
+        return VStack(spacing: 14) {
+            if model.scan != nil || model.metadataTask != nil && model.query.usesExif {
+                ProgressView("正在读取目录…")
+            } else if model.completedSelection {
+                Text("已完成本轮选片").font(.headline)
+                Button("撤销上次标记", action: model.undoMark).disabled(!model.records.canUndo)
+                Button("返回全部项目") { model.completedSelection = false; model.query = GalleryQuery() }
+            } else if filtered {
+                Image(systemName: "magnifyingglass").font(.largeTitle).accessibilityHidden(true)
+                Text("没有符合条件的项目")
+                Button("清空搜索和筛选") { model.query = GalleryQuery() }
+            } else if let quick = model.quick {
+                Image(systemName: quick.icon).font(.largeTitle).accessibilityHidden(true)
+                Text("“\(quick.rawValue)”中还没有项目")
                 Button("添加文件夹…", action: model.chooseFolders)
+            } else {
+                Image(systemName: "photo.on.rectangle.angled").font(.largeTitle).accessibilityHidden(true)
+                Text(model.folderError == nil ? "此文件夹没有可浏览的媒体" : "目录不可用")
+                HStack {
+                    if !model.recursive, model.folder != nil { Button("查看子文件夹") { model.setRecursive(true) } }
+                    Button("打开文件…", action: model.chooseFile)
+                }
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.foregroundStyle(Palette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var grid: some View {
-        GeometryReader { geometry in
-            let count = max(1, Int((geometry.size.width - 24) / 184))
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 14), count: count)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(model.selection.files.indices, id: \.self) { index in
-                            let file = model.selection.files[index]
-                            let selected = index == model.selection.index
-                            Button { model.show(index) } label: {
-                                VStack(spacing: 8) {
-                                    Thumbnail(file: file, reader: model.thumbnails, selected: selected)
-                                        .aspectRatio(1.4, contentMode: .fit)
-                                    Text(file.name).lineLimit(1).truncationMode(.middle).font(.system(size: 12))
-                                        .foregroundStyle(selected ? Palette.accent : Palette.text)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            .buttonStyle(.plain).id(index).help(file.name)
-                            .accessibilityLabel(file.name).accessibilityAddTraits(selected ? .isSelected : [])
-                            .contextMenu {
-                                Button("打开") { model.show(index) }
-                                Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
-                            }
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if model.selected.isEmpty {
+                Text("\(model.selection.files.count) 项").foregroundStyle(Palette.muted)
+                if model.records.canUndo { Button("撤销标记", action: model.undoMark) }
+            } else {
+                Text("已选 \(model.selected.count) 项").monospacedDigit().foregroundStyle(Palette.muted).lineLimit(1)
+                Divider().frame(height: 16)
+                Button(action: model.openSelected) { Label("打开", systemImage: "arrow.up.right.square") }
+                Button { model.mark(.favorite) } label: { Label("收藏", systemImage: "heart") }
+                Menu {
+                    RatingCommands(model: model)
+                    Divider()
+                    if model.canSplit && model.selected.count == 1 {
+                        Button(model.selection.current?.rawURL != nil ? "分开显示原件" : "重新配对", action: model.togglePairing)
+                    }
+                    Button("复制全部原件") { model.copySelection(originals: true) }
+                    if model.quick == .recent {
+                        Button("从最近浏览中移除") {
+                            for file in model.actionFiles { model.records.forgetRecent(file.url) }
+                            model.refresh()
                         }
-                    }.padding(.horizontal, 22).padding(.vertical, 6).padding(.bottom, 16)
-                }
-                .onChange(of: count, initial: true) { model.gridColumns = count }
-                .onChange(of: model.selection.index, initial: true) { proxy.scrollTo(model.selection.index) }
+                    }
+                } label: { Label("评分", systemImage: "star") }.menuStyle(.borderlessButton).fixedSize()
+                Button { model.exportVisible = true } label: { Label("导出副本", systemImage: "square.and.arrow.up") }
             }
-        }
+            Spacer(minLength: 0)
+            Button { model.gridWidth = max(112, model.gridWidth - 14) } label: { Image(systemName: "minus") }.help("缩小缩略图")
+            Slider(value: $model.gridWidth, in: 112...280).controlSize(.small).frame(minWidth: 60, maxWidth: 106)
+                .accessibilityLabel("缩略图大小")
+            Button { model.gridWidth = min(280, model.gridWidth + 14) } label: { Image(systemName: "plus") }.help("放大缩略图")
+        }.font(.system(size: 12)).buttonStyle(.plain).padding(.horizontal, 18).frame(height: 48).background(Palette.panel)
     }
 }
 

@@ -9,8 +9,8 @@
     <key>CFBundleIconFile</key><string>mpic.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.4.0</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
@@ -29,6 +29,9 @@
                 <string>com.microsoft.bmp</string><string>org.webmproject.webp</string>
                 <string>public.heic</string><string>public.heif</string>
                 <string>public.avif</string><string>com.adobe.raw-image</string>
+                <string>com.sony.arw-raw-image</string><string>com.canon.cr2-raw-image</string>
+                <string>com.canon.cr3-raw-image</string><string>com.nikon.raw-image</string>
+                <string>com.fuji.raw-image</string><string>com.panasonic.rw2-raw-image</string>
             </array>
         </dict>
         <dict>

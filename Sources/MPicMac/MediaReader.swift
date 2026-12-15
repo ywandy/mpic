@@ -16,7 +16,8 @@ actor MediaReader {
         let image: CGImage?
         switch file.kind {
         case .image:
-            image = Self.decode(file.url, limit: 420)
+            guard let source = CGImageSourceCreateWithURL(file.url as CFURL, nil) else { return nil }
+            image = Self.decode(source, limit: 420)
         case .video:
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file.url))
             generator.appliesPreferredTrackTransform = true
@@ -29,19 +30,37 @@ actor MediaReader {
         return image
     }
 
-    static func preview(_ url: URL) async -> CGImage? {
-        guard !Task.isCancelled else { return nil }
-        return Self.decode(url, limit: 6144)
+    func preview(_ url: URL, limit: Int, prefetch: Bool = false) -> PhotoPreview? {
+        guard !Task.isCancelled, !prefetch || Self.canPrefetch(url), !Task.isCancelled,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let pixels = MediaInfo.dimensions(source), !Task.isCancelled,
+              let image = Self.decode(source, limit: limit), !Task.isCancelled else { return nil }
+        return PhotoPreview(image: image, pixels: pixels, limit: limit)
     }
 
-    private static func decode(_ url: URL, limit: Int) -> CGImage? {
+    func original(_ url: URL, pixels: CGSize) -> CGImage? {
+        guard !Task.isCancelled, PhotoPreview.canDecodeOriginal(pixels),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              MediaInfo.dimensions(source) == pixels, !Task.isCancelled,
+              let image = Self.decode(source, limit: Int(max(pixels.width, pixels.height))),
+              CGSize(width: image.width, height: image.height) == pixels, !Task.isCancelled else { return nil }
+        return image
+    }
+
+    private static func canPrefetch(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey, .volumeIsInternalKey,
+                                                        .isUbiquitousItemKey, .isRegularFileKey])
+        return values?.volumeIsLocal == true && values?.volumeIsInternal == true
+            && values?.isRegularFile == true && values?.isUbiquitousItem != true
+    }
+
+    private static func decode(_ source: CGImageSource, limit: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: limit
         ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
@@ -81,11 +100,21 @@ struct MediaInfo: Sendable {
     var aperture: String?
     var focalLength: String?
 
+    static func dimensions(_ source: CGImageSource) -> CGSize? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        return pixelSize(properties)
+    }
+
+    private static func pixelSize(_ properties: [CFString: Any]) -> CGSize? {
+        guard let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 else { return nil }
+        let rotated = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+        return rotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     mutating func read(_ properties: [CFString: Any]) {
-        if let width = properties[kCGImagePropertyPixelWidth] as? Int,
-           let height = properties[kCGImagePropertyPixelHeight] as? Int {
-            let rotated = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
-            dimensions = rotated ? "\(height) × \(width)" : "\(width) × \(height)"
+        if let pixels = Self.pixelSize(properties) {
+            dimensions = "\(Int(pixels.width)) × \(Int(pixels.height))"
         }
         let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
         camera = tiff?[kCGImagePropertyTIFFModel] as? String ?? tiff?[kCGImagePropertyTIFFMake] as? String

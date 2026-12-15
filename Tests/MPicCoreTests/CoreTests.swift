@@ -3,6 +3,33 @@ import Testing
 import MPicCore
 
 struct CoreTests {
+    @Test func rawPairsRequireAUniqueSiblingAndRespectInputOrder() throws {
+        let files = ["one/03.NEF", "two/03.jpg", "one/03.jpg", "one/02.jpg", "one/02.arw", "one/02.cr2", "a.mp4"].compactMap {
+            MediaFile(url: URL(fileURLWithPath: $0))
+        }
+        let combined = Catalog.pair(files)
+        #expect(combined.map(\.name) == ["03.jpg", "03.jpg", "02.jpg", "02.arw", "02.cr2", "a.mp4"])
+        #expect(combined.first?.rawURL == files.first?.url)
+        #expect(combined[1].rawURL == nil)
+        #expect(Selection(files: combined, selected: files[0].url).current?.url == files[2].url)
+        #expect(Catalog.pair(files, excluding: [files[2].url]) == files)
+        #expect(Catalog.pair([files[0]]) == [files[0]])
+    }
+
+    @Test func recursiveScanIsExplicitAndDoesNotFollowLinks() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let child = root.appendingPathComponent("album", isDirectory: true)
+        try manager.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        try Data().write(to: root.appendingPathComponent("1.jpg"))
+        try Data().write(to: child.appendingPathComponent("2.cr3"))
+        try manager.createSymbolicLink(at: child.appendingPathComponent("cycle"), withDestinationURL: root)
+        #expect(try Catalog.children(of: root) == [child])
+        #expect(try Catalog.scan(root).map(\.name) == ["1.jpg"])
+        #expect(try Catalog.read(root, recursive: true).files.map(\.name) == ["1.jpg", "2.cr3"])
+    }
+
     @Test func scansDirectMediaInNaturalOrder() throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)

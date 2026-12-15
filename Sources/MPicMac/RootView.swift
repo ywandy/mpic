@@ -17,9 +17,9 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.viewing, let file = model.selection.current {
+            if model.viewing, let file = model.displayFile {
                 Viewer(model: model, file: file).id(ObjectIdentifier(model.thumbnails))
-            } else if model.folder != nil {
+            } else if model.hasSource || !model.records.favorites.isEmpty || !model.records.rated.isEmpty || !model.records.recent.isEmpty {
                 Gallery(model: model).id(ObjectIdentifier(model.thumbnails))
             } else {
                 Welcome(model: model)
@@ -38,14 +38,22 @@ struct RootView: View {
         }
         .dropDestination(for: URL.self) { urls, _ in
             guard let first = urls.first, first.isFileURL else { return false }
-            if urls.allSatisfy(\.hasDirectoryPath) { model.add(urls) } else { model.open(first) }
+            model.openFiles(urls)
             return true
         } isTargeted: { dropping = $0 }
-        .alert("无法打开文件", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+        .onChange(of: model.immersive) {
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                NSApp.mainWindow?.standardWindowButton(button)?.isHidden = model.immersive
+            }
+        }
+        .alert("操作未完成", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
         .sheet(isPresented: $model.settingsVisible) {
-            AssociationSheet()
+            AssociationSheet(model: model)
+        }
+        .sheet(isPresented: $model.exportVisible) {
+            ExportSheet(files: model.actionFiles)
         }
     }
 }
@@ -80,13 +88,76 @@ struct ToolButton: View {
     }
 }
 
+struct ViewerActions: View {
+    @Bindable var model: LibraryModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let file = model.selection.current, !model.isClipboard {
+                let record = model.records.record(for: file)
+                let liked = record.mark == .favorite
+                ToolButton(liked ? "取消收藏  U" : "收藏  P", liked ? "heart.fill" : "heart", active: liked) {
+                    model.mark(liked ? .none : .favorite)
+                }
+                Menu {
+                    RatingCommands(model: model)
+                    Divider()
+                    Toggle("标记后自动下一张", isOn: $model.autoAdvance)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: record.mark == .rejected ? "xmark.circle.fill" : record.stars > 0 ? "star.fill" : "star")
+                        if record.stars > 0 { Text("\(record.stars)") }
+                    }.frame(width: 38, height: 34).foregroundStyle(record.stars > 0 ? Color.yellow : Palette.text)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("评分与标记")
+            }
+            Menu {
+                if model.selection.current?.rawURL != nil {
+                    Button(model.displayFile?.isRaw == true ? "查看 JPG" : "查看 RAW", action: model.switchMember)
+                }
+                if model.canSplit {
+                    Button(model.selection.current?.rawURL != nil ? "分开显示原件" : "重新配对", action: model.togglePairing)
+                }
+                Button("复制") { model.copySelection() }
+                if !model.isClipboard {
+                    Button("复制文件路径") { model.copySelection(pathsOnly: true) }
+                    Button("复制全部原件") { model.copySelection(originals: true) }
+                }
+                Button(model.isClipboard ? "另存副本…" : "导出副本…") { model.exportVisible = true }
+                Divider()
+                Toggle("鼠标滚轮切图", isOn: $model.wheelNavigates)
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.system(size: 16)).frame(width: 34, height: 34)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("文件操作")
+        }
+    }
+}
+
+struct RatingCommands: View {
+    let model: LibraryModel
+    var body: some View {
+        ForEach(1...5, id: \.self) { stars in Button("\(stars) 星") { model.rate(stars) } }
+        Button("清除评分  0") { model.rate(0) }
+        Divider()
+        Button("收藏  P") { model.mark(.favorite) }
+        Button("淘汰  X") { model.mark(.rejected) }
+        Button("清除标记  U") { model.mark(.none) }
+        Button("撤销上次标记", action: model.undoMark).disabled(!model.records.canUndo)
+    }
+}
+
 private struct AssociationSheet: View {
+    @Bindable var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var service = FileAssociations()
     @State private var format = UTType.jpeg
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            Text("浏览设置").font(.title2.bold())
+            Toggle("鼠标滚轮切图（关闭时缩放）", isOn: $model.wheelNavigates)
+            Toggle("收藏或淘汰后自动切到下一张", isOn: $model.autoAdvance)
+            Toggle("记录图库最近浏览的 100 项", isOn: $model.historyEnabled)
+            Divider()
             Text("默认打开方式").font(.title2.bold())
             Text("选择一种文件格式，让 Finder 在双击这类文件时使用 mpic 打开。建议先把 mpic 放到“应用程序”。")
                 .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)

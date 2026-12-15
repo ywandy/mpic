@@ -5,55 +5,111 @@ import SwiftUI
 struct Viewer: View {
     let model: LibraryModel
     let file: MediaFile
+    @State private var nativeFile: URL?
+    @State private var showTools = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var trackingMenu = false
+    @State private var videoControls = false
+    @FocusState private var toolFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            Divider()
+        GeometryReader { geometry in
             HStack(spacing: 0) {
                 Group {
                     if file.kind == .video {
                         Movie(model: model, file: file)
                     } else {
-                        Photo(model: model, file: file)
+                        PhotoCanvas(model: model, file: file, nativeFile: $nativeFile)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(file.id)
-                if model.inspecting {
+                if model.inspecting && !model.immersive {
                     Divider()
-                    Inspector(file: file).frame(width: 252)
+                    Inspector(model: model, file: file).id(file.id).frame(width: 252)
                 }
             }
-            Divider()
-            filmstrip
+            .padding(.top, model.immersive ? 0 : 59)
+            .padding(.bottom, model.immersive ? 0 : 83)
+            .overlay(alignment: .top) {
+                toolbar.overlay(alignment: .bottom) { Divider() }
+                    .focused($toolFocused)
+                    .opacity(toolsVisible ? 1 : 0).allowsHitTesting(toolsVisible)
+            }
+            .overlay(alignment: .bottom) {
+                if !model.immersive { filmstrip.overlay(alignment: .top) { Divider() } }
+            }
+            .onContinuousHover { phase in
+                guard model.immersive else { return }
+                if case .active(let point) = phase {
+                    videoControls = file.kind == .video && point.y >= geometry.size.height - 100
+                    revealTools()
+                } else {
+                    videoControls = false
+                }
+            }
+        }
+        .onChange(of: model.immersive, initial: true) { revealTools() }
+        .onChange(of: file.id) { videoControls = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            trackingMenu = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            trackingMenu = false
+        }
+        .onDisappear { hideTask?.cancel() }
+    }
+
+    private var toolsVisible: Bool {
+        !model.immersive || showTools || trackingMenu || toolFocused || videoControls
+    }
+
+    private func revealTools() {
+        hideTask?.cancel()
+        showTools = true
+        guard model.immersive else { return }
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { showTools = false }
         }
     }
 
     private var toolbar: some View {
         HStack(spacing: 6) {
-            Button { model.viewing = false } label: {
+            Button { model.leaveViewer() } label: {
                 Label("图库", systemImage: "square.grid.2x2").frame(height: 36)
-            }.buttonStyle(.plain).help("返回图库  Esc")
+            }.buttonStyle(.plain).help("返回图库")
             Spacer(minLength: 8)
             VStack(spacing: 3) {
-                Text(file.name).font(.headline).lineLimit(1).truncationMode(.middle).help(file.name)
-                Text("\(model.selection.index + 1) / \(model.selection.files.count)")
+                Text(model.isClipboard ? "剪贴板" : file.name).font(.headline).lineLimit(1).truncationMode(.middle).help(file.name)
+                Text("\(model.selectionOnly ? "仅已选  " : "")\(model.selection.index + 1) / \(model.selection.files.count)")
                     .monospacedDigit().font(.system(size: 12)).foregroundStyle(Palette.muted)
             }.layoutPriority(-1)
             Spacer(minLength: 8)
             if file.kind == .image {
-                ToolButton("缩小  −", "minus.magnifyingglass") { model.scale(by: 0.8) }.disabled(model.zoom <= 1)
-                Button { model.zoom = 1 } label: {
-                    Text(model.zoom == 1 ? "适合" : String(format: "%.1f×", model.zoom))
-                        .monospacedDigit().frame(width: 44, height: 34)
+                ToolButton("缩小  −", "minus.magnifyingglass") { model.scale(by: 0.8) }
+                    .disabled(!model.actualSize && model.zoom <= 1)
+                Button { model.fit() } label: {
+                    Text(model.actualSize || model.zoom == 1 ? "适合" : String(format: "%.1f×", model.zoom))
+                        .monospacedDigit().frame(width: 46, height: 34)
                 }.buttonStyle(.plain).help("适合窗口  ⌘0")
                 ToolButton("放大  +", "plus.magnifyingglass") { model.scale(by: 1.25) }.disabled(model.zoom >= 16)
+                Button { model.actualSize = true } label: {
+                    Text("100%").foregroundStyle(model.actualSize ? Palette.accent : Palette.text)
+                        .frame(width: 46, height: 34)
+                }.buttonStyle(.plain).disabled(nativeFile != file.url).help("原始像素  100%")
                 Divider().frame(height: 18)
             }
-            ToolButton("文件信息  ⌘I", "info.circle", active: model.inspecting) { model.inspecting.toggle() }
+            ToolButton("文件信息  ⌘I", "info.circle", active: model.inspecting && !model.immersive) {
+                model.inspecting = model.immersive || !model.inspecting
+                model.immersive = false
+            }
+            ToolButton(model.immersive ? "退出沉浸  Esc" : "沉浸  F", "viewfinder", active: model.immersive) {
+                model.immersive.toggle()
+            }
+            ViewerActions(model: model).frame(width: 124)
         }
-        .padding(.leading, 88).padding(.trailing, 16).frame(height: 58).background(Palette.panel)
+        .padding(.leading, model.immersive ? 16 : 88).padding(.trailing, 16).frame(height: 58).background(Palette.panel)
     }
 
     private var filmstrip: some View {
@@ -65,11 +121,21 @@ struct Viewer: View {
                         ForEach(model.selection.files.indices, id: \.self) { index in
                             let item = model.selection.files[index]
                             let selected = model.selection.index == index
+                            let record = model.records.record(for: item)
                             Button { model.show(index) } label: {
                                 Thumbnail(file: item, reader: model.thumbnails, selected: selected)
                                     .frame(width: 70, height: 52).opacity(selected ? 1 : 0.77)
+                                    .overlay(alignment: .topLeading) {
+                                        if record.mark != .none || record.stars > 0 {
+                                            HStack(spacing: 3) {
+                                                if record.mark != .none { Image(systemName: record.mark == .favorite ? "heart.fill" : "xmark") }
+                                                if record.stars > 0 { Image(systemName: "star.fill"); Text("\(record.stars)") }
+                                            }.font(.system(size: 10)).padding(3).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4)).padding(3)
+                                        }
+                                    }
                             }
                             .buttonStyle(.plain).id(index).help(item.name)
+                            .onDrag { NSItemProvider(object: item.url as NSURL) }
                             .accessibilityLabel(item.name).accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }.padding(.horizontal, 5)
@@ -85,76 +151,51 @@ struct Viewer: View {
     }
 }
 
-private struct Photo: View {
-    let model: LibraryModel
-    let file: MediaFile
-    @State private var image: CGImage?
-    @State private var failed = false
-    @State private var offset = CGSize.zero
-    @GestureState private var drag = CGSize.zero
-    @GestureState private var magnification: CGFloat = 1
-
-    var body: some View {
-        Group {
-            if let image {
-                GeometryReader { geometry in
-                    let area = geometry.size
-                    let fit = min(area.width / CGFloat(image.width), area.height / CGFloat(image.height))
-                    let scale = fit * min(16, max(1, model.zoom * magnification))
-                    let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
-                    Image(image, scale: 1, label: Text(file.name))
-                        .resizable().frame(width: size.width, height: size.height)
-                        .offset(constrained(drag, image: size, area: area))
-                        .frame(width: area.width, height: area.height).clipped().contentShape(Rectangle())
-                        .onTapGesture(count: 2) { model.zoom = model.zoom == 1 ? 2 : 1 }
-                        .gesture(DragGesture().updating($drag) { value, state, _ in
-                            state = value.translation
-                        }.onEnded { value in
-                            offset = constrained(value.translation, image: size, area: area)
-                        })
-                        .simultaneousGesture(MagnifyGesture().updating($magnification) { value, state, _ in
-                            state = value.magnification
-                        }.onEnded { value in model.scale(by: value.magnification) })
-                        .onChange(of: model.zoom) { if model.zoom == 1 { offset = .zero } }
-                }
-            } else if failed {
-                MediaFailure(file: file)
-            } else {
-                ProgressView()
+extension View {
+    @MainActor func prefetchNeighbors(_ model: LibraryModel, limit: Int, ready: Bool) -> some View {
+        let selection = model.selection
+        let cache = model.previews
+        let indices = ready && !cache.constrained ? [selection.index + 1, selection.index - 1] : []
+        let neighbors = indices.compactMap { index -> URL? in
+            guard selection.files.indices.contains(index), selection.files[index].kind == .image else { return nil }
+            return selection.files[index].url
+        }
+        let current = selection.current?.url
+        return task(id: neighbors, priority: .utility) {
+            guard !neighbors.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(130))
+            guard !Task.isCancelled, let current else { return }
+            cache.retainNeighbors(Set(neighbors + [current]))
+            for url in neighbors {
+                guard !Task.isCancelled else { return }
+                _ = await cache.preview(url, limit: limit, prefetch: true)
             }
         }
-        .task(id: file.id) {
-            let decoded = await MediaReader.preview(file.url)
-            guard !Task.isCancelled else { return }
-            image = decoded
-            failed = decoded == nil
-        }
-    }
-
-    private func constrained(_ delta: CGSize, image: CGSize, area: CGSize) -> CGSize {
-        let horizontal = max(0, (image.width - area.width) / 2)
-        let vertical = max(0, (image.height - area.height) / 2)
-        return CGSize(width: min(horizontal, max(-horizontal, offset.width + delta.width)),
-                      height: min(vertical, max(-vertical, offset.height + delta.height)))
     }
 }
 
 private struct Movie: View {
     let model: LibraryModel
     let file: MediaFile
+    @Environment(\.displayScale) private var displayScale
     @State private var player: AVPlayer?
     @State private var failed = false
+    @State private var ready = false
 
     var body: some View {
         Group {
             if failed {
                 MediaFailure(file: file)
             } else if let player, let item = player.currentItem {
-                VideoPlayer(player: player)
-                    .onReceive(item.publisher(for: \.status)) { status in
-                        if status == .failed { failed = true }
-                    }
-                    .accessibilityLabel(file.name)
+                GeometryReader { geometry in
+                    VideoPlayer(player: player)
+                        .onReceive(item.publisher(for: \.status)) { status in
+                            if status == .failed { failed = true }
+                            ready = status == .readyToPlay
+                        }
+                        .accessibilityLabel(file.name)
+                        .prefetchNeighbors(model, limit: PhotoLayout.previewLimit(for: geometry.size, displayScale: displayScale), ready: ready)
+                }
             } else {
                 ProgressView()
             }
@@ -175,7 +216,7 @@ private struct Movie: View {
     }
 }
 
-private struct MediaFailure: View {
+struct MediaFailure: View {
     let file: MediaFile
 
     var body: some View {
