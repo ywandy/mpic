@@ -11,6 +11,8 @@ import { Session } from './session'
 import * as api from './bridge'
 import './style.css'
 
+if (navigator.platform.startsWith('Mac')) document.documentElement.dataset.macMaterial ??= 'pending'
+
 const formats = ['jpg','png','gif','tiff','bmp','webp','heic','heif','avif','dng','arw','cr2','cr3','nef','raf','rw2','mp4','mov','m4v']
 const appearances = [['system', '跟随系统', Monitor], ['light', '浅色', Sun], ['dark', '深色', Moon]] as const
 
@@ -76,6 +78,31 @@ function Welcome({ session, settings }: { session: Session; settings: () => void
   </main>
 }
 
+function UpdateDialog({ session, version, close }: { session: Session; version: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [installing, setInstalling] = useState(false)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  async function install() {
+    setInstalling(true)
+    try {
+      await session.flushBeforeUpdate()
+      await api.installUpdate(version)
+    } catch (error) {
+      close()
+      api.notifyError(error)
+    }
+  }
+  return <dialog ref={dialog} className="preferences" aria-label="软件更新"
+    onCancel={event => installing ? event.preventDefault() : close()}>
+    <h2>mpic {version} 可用</h2>
+    <p role="status">{installing ? '正在下载、验证并安装更新…' : '更新完成后，mpic 将重新启动。'}</p>
+    <footer>
+      <button disabled={installing} onClick={close}>稍后</button>
+      <button disabled={installing} className="mp-primary" onClick={install}>下载并安装</button>
+    </footer>
+  </dialog>
+}
+
 function App() {
   const [, redraw] = useReducer((value: number) => value + 1, 0)
   const [session, setSession] = useState<Session>()
@@ -84,6 +111,27 @@ function App() {
   const [showSettings, settings] = useState(false)
   const [exporting, setExport] = useState<MediaItem[]>()
   const [dropping, setDropping] = useState(false)
+  const [updateVersion, setUpdateVersion] = useState<string>()
+  const checking = useRef(false)
+  async function checkUpdate(manual: boolean) {
+    if (checking.current || document.querySelector('dialog[open]')) return
+    checking.current = true
+    if (manual) report('正在检查更新…')
+    try {
+      const version = await api.checkUpdate()
+      if (manual) report(version ? '' : '已是最新版本。')
+      if (version && !document.querySelector('dialog[open]')) setUpdateVersion(version)
+    } catch (error) {
+      if (manual) report(String(error))
+    } finally {
+      checking.current = false
+    }
+  }
+  useEffect(() => {
+    if (!session) return
+    const timer = window.setTimeout(() => void checkUpdate(false), 3000)
+    return () => clearTimeout(timer)
+  }, [session])
   useEffect(() => {
     const listeners: UnlistenFn[] = []
     let active = true
@@ -118,6 +166,7 @@ function App() {
         return
       }
       switch (command) {
+        case 'update': void checkUpdate(true); break
         case 'settings': settings(true); break
         case 'open': session.chooseFiles(); break
         case 'add': session.addFolder(); break
@@ -201,6 +250,7 @@ function App() {
       loadDetails={() => session.loadDetails()} loadingDetails={session.loadingDetails} focusSearch={session.focusSearch} />
     : <Welcome session={session} settings={openSettings} />}
     {showSettings && <Preferences session={session} close={() => settings(false)} />}
+    {updateVersion && <UpdateDialog session={session} version={updateVersion} close={() => setUpdateVersion(undefined)} />}
     {exporting && <ExportDialog items={exporting} onClose={() => setExport(undefined)} />}
     {message && <aside className="mp-message" role="alert">{message}<button aria-label="关闭提示" onClick={() => report('')}><X size={16}/></button></aside>}
     {dropping && <div className="drop-frame" />}

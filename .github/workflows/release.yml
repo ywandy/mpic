@@ -1,0 +1,110 @@
+name: Release mpic
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted && github.repository == 'ywandy/mpic'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Set the application version from the tag
+        run: node Scripts/release.mjs prepare
+      - run: npm ci
+      - run: npm test
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - name: Build the universal Mac app and installers
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm run test:rust
+          npm run package:mac
+          COPYFILE_DISABLE=1 tar -czf dist/mpic.app.tar.gz -C dist mpic.app
+      - name: Build the Windows x64 installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm run tauri -- build --bundles nsis --ci -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected one Windows x64 NSIS installer' }
+          New-Item -ItemType Directory -Path dist -Force
+          Copy-Item -LiteralPath $installers[0].FullName -Destination dist/mpic-windows-x64-setup.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-${{ runner.os }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.app.tar.gz
+            dist/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: mpic-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Check tag and latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$(git rev-parse HEAD)"
+          latest=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$latest" ]]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          fi
+          node Scripts/release.mjs validate "$latest"
+      - run: npm ci --ignore-scripts
+      - name: Sign both update packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          for file in dist/mpic.app.tar.gz dist/mpic-windows-x64-setup.exe; do
+            node_modules/.bin/tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$file"
+          done
+      - name: Generate update manifest
+        run: node Scripts/release.mjs manifest
+      - name: Publish the complete GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "mpic $GITHUB_REF_NAME" --generate-notes dist/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

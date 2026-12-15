@@ -3,6 +3,13 @@
   "productName": "mpic",
   "version": "0.6.2",
   "identifier": "com.ywandy.mpic",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgzNzM0QjA4MTZEMjk0NzQKUldSMGxOSVdDRXR6Zzc4UTlqNGg0RGs2RkpQdGlQTVdxejVRMk93NVNPT2REeTRBcnRyN0hyWVcK",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/ywandy/mpic/releases/latest/download/latest.json"]
+    }
+  },
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -19,7 +26,7 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self'; img-src 'self' media: http://media.localhost https://media.localhost blob: data:; media-src 'self' media: http://media.localhost https://media.localhost blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'",
       "capabilities": [{
         "identifier": "main-window", "windows": ["main"],
-        "permissions": ["core:event:default", "core:window:allow-start-dragging", "core:window:allow-toggle-maximize", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-set-theme"]
+        "permissions": ["core:event:default", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-set-theme"]
       }]
     }
   },

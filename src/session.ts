@@ -59,6 +59,12 @@ export class Session {
     return this.sequence
   }
 
+  async flushBeforeUpdate() {
+    clearTimeout(this.saveTimer)
+    await this.sequence
+    await api.saveSettings(this.settings)
+  }
+
   updateSettings = (patch: Partial<Settings>) => {
     const settings = { ...this.settings, ...patch }
     this.library = { ...this.library, settings }

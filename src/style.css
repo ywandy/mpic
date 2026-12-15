@@ -36,6 +36,45 @@
   --shadow: 0 8px 30px #15263420, 0 1px 4px #15263415;
   --backdrop: #15263440;
 }
+:root[data-mac-material] {
+  --mac-surface: #12161a;
+  --mac-secondary: #dde3ea;
+  --mac-selection: #23433f;
+  --mac-dock: rgb(5 9 13 / 60%);
+  --mac-dock-text: #fff;
+  --mac-dock-heart: #ffd1dc;
+}
+:root[data-mac-material][data-theme=light] {
+  --mac-surface: #fafcfe;
+  --mac-secondary: #343a40;
+  --mac-selection: #d7eee8;
+  --mac-dock: rgb(255 255 255 / 63%);
+  --mac-dock-text: #12161a;
+  --mac-dock-heart: #901231;
+}
+:root[data-mac-material] :is(.mg-menu, .vw-menu) { border-radius: 15px; }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media not (prefers-contrast: more) {
+    :root[data-mac-material=glass] :is(.mg-menu, .vw-menu) {
+      --muted: var(--mac-secondary);
+      background: color-mix(in srgb, var(--mac-surface) 82%, transparent);
+      border-color: rgb(0 0 0 / 10%);
+      -webkit-backdrop-filter: blur(24px) saturate(135%);
+      backdrop-filter: blur(24px) saturate(135%);
+    }
+    :root[data-mac-material=glass] .vw-canvas[data-movie=false] .vw-dock {
+      --heart: var(--mac-dock-heart);
+      --hover: color-mix(in srgb, var(--bg) 22%, transparent);
+      color: var(--mac-dock-text);
+      background: var(--mac-dock);
+      border: 0;
+      padding: 7px 9px;
+      box-shadow: 0 4px 16px #0003, 0 1px 3px #0002;
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      backdrop-filter: blur(16px) saturate(140%);
+    }
+  }
+}
 html, body, #root { height: 100%; width: 100%; overflow: hidden; margin: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -90,6 +129,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   .mg-sidebar { --slide: -10px; }
   .mg-sidebar, .vw-inspector { animation: mp-panel var(--enter) var(--ease); }
   .mg-menu, .vw-menu, .preferences[open], .export-dialog[open] { animation: mp-pop var(--enter) var(--ease); }
+  :root[data-mac-material] :is(.mg-sidebar, .mpic-gallery, .vw-root) { animation: none; }
+  :root[data-mac-material] :is(.mg-menu, .vw-menu) { animation: mp-fade var(--quick) ease-out; }
   .mg-menu { transform-origin: top left; }
   .vw-menu { transform-origin: top right; }
   .mg-options, .export-dialog details[open] .export-list { animation: mp-fade var(--quick); }

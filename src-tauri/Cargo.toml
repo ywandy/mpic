@@ -1,8 +1,10 @@
 [package]
 name = "mpic"
 version = "0.6.2"
+authors = ["yewei"]
+description = "离线图片与视频查看器"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.90"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -11,6 +13,8 @@ cc = "1"
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }

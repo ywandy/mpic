@@ -13,6 +13,8 @@ export const exportOne = (file: FileEntry, folder: string, skip: boolean, name?:
   invoke<string | null>('export_one', { file, folder, skip, name })
 export const cancelExport = () => invoke<void>('cancel_export')
 export const loadLibrary = () => invoke<Library>('load_library')
+export const checkUpdate = () => invoke<string | null>('check_update')
+export const installUpdate = (version: string) => invoke<void>('install_update', {version})
 export const saveSettings = (settings: Settings) => invoke<void>('save_settings', { settings })
 export const recordChange = (action: 'change' | 'visit' | 'undo' | 'forget', files: FileEntry[], options: {mark?: Mark; stars?: number; path?: string} = {}, pairs: string[][] = []) =>
   invoke<{library: Library; focus?: string}>('records', { action, files, pairs, ...options })

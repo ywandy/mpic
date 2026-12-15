@@ -2,6 +2,8 @@
 
 mpic 是基于 Tauri 2、Rust、React 和 TypeScript 的离线图片与视频查看器。macOS 14 及以上版本可用，通用应用包同时包含 Apple 芯片和 Intel 架构。
 
+作者为 yewei。在菜单栏选择「mpic → 关于 mpic」可查看当前版本和作者信息。
+
 ## 安装与打开
 
 1. 双击 `dist/mpic-macOS-universal.dmg`，将窗口中的 `mpic.app` 拖到 `Applications`（应用程序）快捷方式。复制完成后推出 `mpic` 磁盘，从“应用程序”启动 mpic。升级前请先退出旧版。
@@ -46,6 +48,10 @@ macOS 的切换桌面、调度中心和三指拖移等系统手势可能优先�
 
 点齿轮或按 `⌘,`，可将外观设为深色、浅色或跟随系统。外观与滚轮偏好会保存在本机。面板、菜单、按钮和换图动效遵循系统“减少动态效果”设置。
 
+双击图库或看图窗口的标题栏空白处可以放大窗口，再次双击恢复原尺寸。双击照片仍切换适屏和原始像素。
+
+图库侧栏在 macOS 26 及以上使用 Apple 原生液态玻璃，在 macOS 14、15 使用系统侧栏材质。浮动菜单和照片操作栏使用局部模糊，视频操作栏保持实色。在“系统设置 → 辅助功能 → 显示”中开启“减少透明度”或“增强对比度”，即可让这些区域改用实色。
+
 ## 选片和原件
 
 - 同一目录唯一同名的 RAW 和 JPG 默认合并，图库计作一项。直接打开 RAW 时优先显示指定文件。在信息栏或右上角菜单切换 JPG、RAW，也可分开显示。配对有歧义或两份标记冲突时保留独立项目。
@@ -80,7 +86,7 @@ macOS 图片支持 JPEG、PNG、GIF、TIFF、BMP、WebP、HEIC、HEIF 和 AVIF�
 
 ## 构建与验证
 
-安装 Node.js 22.12 以上版本、Rust 稳定工具链和平台构建工具。开发时建议使用 Node.js 24 以上版本。macOS 需要 Xcode 命令行工具和 macOS SDK。使用 `npm ci` 安装锁定的依赖，然后启动桌面应用。
+安装 Node.js 22.12 以上版本、Rust 1.90 以上稳定工具链和平台构建工具。开发时建议使用 Node.js 24 以上版本。macOS 需要 Xcode 命令行工具和 macOS SDK。使用 `npm ci` 安装锁定的依赖，然后启动桌面应用。
 
 ```sh
 npm ci
@@ -112,6 +118,23 @@ open dist/mpic-macOS-universal.dmg
 ### Windows 构建
 
 需要 Windows、Visual Studio C++ Build Tools、WebView2 和 Rust MSVC 工具链。在 Windows 上执行 `npm ci`、`npm run tauri dev` 或 `npm run tauri build`。当前 Windows x64 已通过 Rust 交叉类型检查，安装包和实际运行仍待验证。非 Mac 图片解码使用 Rust `image`，视频依赖 WebView2。系统默认应用由 Windows 设置管理，拖出原件、RAW 和 HEIC 解码能力与 Mac 有差异。
+
+## 发布与自动更新
+
+普通分支推送、PR 和预发布标签不会触发发版。将准备发布的提交推送到 GitHub，再创建并推送 `vX.Y.Z` 格式的稳定版标签。例如，发布 0.6.3 时执行以下命令。
+
+```sh
+git tag -a v0.6.3 -m "mpic 0.6.3"
+git push origin refs/tags/v0.6.3
+```
+
+[发布工作流](.github/workflows/release.yml) 只在创建标签时运行。它在构建机上将标签版本写入 Tauri 配置、Cargo 包和锁文件，不回写主分支。Mac 通用 DMG、ZIP、应用更新包和 Windows x64 NSIS 安装包都构建成功后，工作流签名并验证两份更新包，生成 `latest.json`，上传完整草稿后发布为 [Latest](https://github.com/ywandy/mpic/releases/latest)。版本必须高于上次正式发布。中断时如遗留草稿，先检查发布资产和标签，避免重复发布。
+
+签名私钥通过仓库 Actions Secret `TAURI_SIGNING_PRIVATE_KEY` 提供，加密密钥的口令使用 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。私钥应在本机安全备份，客户端只包含公钥。更新签名独立于 Apple 开发者签名和公证、Windows 代码签名。
+
+第一次需手动安装带更新功能的版本。此后正式版会在启动后检查更新，也可以选择「mpic → 检查更新…」。确认后下载、校验签名及版本、安装并重启。后台检查失败时继续离线浏览。仅请求发布信息和安装包，不上传图库内容或文件路径。
+
+私有仓库需要读取权限。可在客户端安装 GitHub CLI 并执行 `gh auth login`，或向 mpic 进程提供仅限 `ywandy/mpic`、仅有 Contents 读取权限的 `MPIC_UPDATE_TOKEN`。不要将个人令牌编入客户端。仓库公开后可直接匿名检查。开发构建和桌面测试不联网检查更新。
 
 ## 代码结构
 

@@ -107,6 +107,15 @@
 .vw-dock button > svg { width: 18px; height: 18px; }
 .vw-dock button[aria-pressed=true] { background: var(--tint); }
 .vw-dock .vw-favorite[aria-pressed=true] { color: var(--heart); background: transparent; }
+:root[data-mac-material] .vw-dock {
+  --tint: var(--mac-selection);
+  border-radius: 25px;
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-mac-material] .vw-dock button { border-radius: 18px; }
+:root[data-mac-material] .vw-dock button[aria-pressed=true]:not(.vw-favorite) { background: var(--tint); }
 .vw-root[data-immersive=false] .vw-canvas[data-movie=true] { padding-bottom: 68px; }
 .vw-canvas[data-movie=true] .vw-dock { bottom: 10px; }
 .vw-root[data-immersive=true] .vw-canvas[data-movie=true] .vw-dock { bottom: 78px; }

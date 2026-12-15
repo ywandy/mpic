@@ -7,14 +7,38 @@ mod export;
 mod library;
 mod media;
 mod protocol;
+mod update;
 
 use commands::{send_paths, Session};
-use tauri::menu::{Menu, MenuBuilder, SubmenuBuilder};
+use tauri::menu::{AboutMetadata, Menu, MenuBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager, RunEvent};
 
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn mpic_apply_material(view: *mut std::ffi::c_void);
+    fn mpic_watch_material(view: *mut std::ffi::c_void);
+    fn mpic_trackpad(view: *mut std::ffi::c_void);
+}
+
 fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let application = SubmenuBuilder::new(app, "mpic")
-        .about(None)
+    let package = app.package_info();
+    let about = AboutMetadata {
+        name: Some(package.name.clone()),
+        version: Some(package.version.to_string()),
+        #[cfg(target_os = "macos")]
+        short_version: Some(String::new()),
+        authors: Some(vec![package.authors.into()]),
+        comments: Some(package.description.into()),
+        credits: Some(format!(
+            "{}\n作者　{}",
+            package.description, package.authors
+        )),
+        ..Default::default()
+    };
+    let application = SubmenuBuilder::new(app, &package.name)
+        .about_with_text(format!("关于 {}", package.name), Some(about))
+        .text("update", "检查更新…")
+        .separator()
         .text("settings", "设置与默认打开方式…")
         .separator()
         .hide_with_text("隐藏 mpic")
@@ -86,44 +110,53 @@ fn main() {
     #[cfg(feature = "smoke")]
     let builder = {
         use tauri::Listener;
-        builder
-            .setup(|app| {
-                #[cfg(target_os = "macos")]
-                if let Some(window) = app.get_webview_window("main") {
-                    app.listen("smoke-folder-drop", move |_| {
-                        unsafe extern "C" {
-                            fn mpic_test_folder_drop(view: *mut std::ffi::c_void);
-                        }
-                        window
-                            .with_webview(|view| unsafe { mpic_test_folder_drop(view.inner()) })
-                            .unwrap();
-                    });
-                }
-                let handle = app.handle().clone();
-                app.listen("smoke-result", move |event| {
-                    println!("mpic smoke {}", event.payload());
-                    handle.exit(if event.payload().contains("PASSED") {
-                        0
-                    } else {
-                        1
-                    });
-                });
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(70));
-                    handle.exit(2);
-                });
-                Ok(())
-            })
-            .on_page_load(|window, payload| {
-                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+        builder.setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                app.listen("smoke-folder-drop", move |_| {
+                    unsafe extern "C" {
+                        fn mpic_test_folder_drop(view: *mut std::ffi::c_void);
+                    }
                     window
-                        .eval(include_str!("../../Tests/desktop-smoke.js"))
+                        .with_webview(|view| unsafe { mpic_test_folder_drop(view.inner()) })
                         .unwrap();
-                }
-            })
+                });
+            }
+            let handle = app.handle().clone();
+            app.listen("smoke-result", move |event| {
+                println!("mpic smoke {}", event.payload());
+                handle.exit(if event.payload().contains("PASSED") {
+                    0
+                } else {
+                    1
+                });
+            });
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(70));
+                handle.exit(2);
+            });
+            Ok(())
+        })
     };
+    #[cfg(any(target_os = "macos", feature = "smoke"))]
+    let builder = builder.on_page_load(|window, payload| {
+        if !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Err(error) = window.with_webview(|view| unsafe { mpic_apply_material(view.inner()) })
+        {
+            eprintln!("无法同步窗口材质：{error}");
+        }
+        #[cfg(feature = "smoke")]
+        window
+            .eval(include_str!("../../Tests/desktop-smoke.js"))
+            .unwrap();
+    });
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .manage(session)
         .menu(menu)
         .on_menu_event(|app, event| {
@@ -148,6 +181,8 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            update::check_update,
+            update::install_update,
             commands::load_library,
             commands::save_settings,
             commands::records,
@@ -173,14 +208,12 @@ fn main() {
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Ready => {
-                unsafe extern "C" {
-                    fn mpic_trackpad(view: *mut std::ffi::c_void);
-                }
                 if let Some(window) = app.get_webview_window("main") {
                     if let Err(error) = window.with_webview(|view| unsafe {
+                        mpic_watch_material(view.inner());
                         mpic_trackpad(view.inner());
                     }) {
-                        eprintln!("无法启用三指手势：{error}");
+                        eprintln!("无法监听辅助功能和三指手势：{error}");
                     }
                 }
             }

@@ -3,7 +3,8 @@
     "windows": [{
       "label": "main", "title": "mpic", "width": 1120, "height": 740,
       "minWidth": 800, "minHeight": 520, "center": true,
-      "backgroundColor": "#151719",
+      "transparent": true,
+      "windowEffects": {"effects": ["liquidGlassRegular", "sidebar"], "radius": 18},
       "titleBarStyle": "Overlay", "hiddenTitle": true,
       "trafficLightPosition": {"x": 16, "y": 22}
     }]

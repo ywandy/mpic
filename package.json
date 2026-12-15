@@ -1,6 +1,8 @@
 {
   "name": "mpic",
   "version": "0.6.2",
+  "author": "yewei",
+  "description": "离线图片与视频查看器",
   "private": true,
   "type": "module",
   "scripts": {

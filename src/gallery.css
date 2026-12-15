@@ -57,6 +57,46 @@
 .mg-tree-note { padding: 4px 4px 8px 24px; color: var(--muted); font-size: 12px; }
 .mg-sidebar nav > .mg-pin { margin: 4px 0 10px 20px; font-size: 12px; width: auto; height: 25px; background: var(--pressed); }
 .mg-source-actions { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); height: 51px; font-size: 12px; }
+:root[data-mac-material] .mpic-gallery { --sidebar-inset: 8px; }
+:root[data-mac-material] .mg-sidebar {
+  width: calc(209px - var(--sidebar-inset));
+  margin: var(--sidebar-inset) 0 var(--sidebar-inset) var(--sidebar-inset);
+  padding: 0 9px;
+  border: 0;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  --muted: var(--mac-secondary);
+  --tint: var(--mac-selection);
+}
+:root[data-mac-material] .mg-brand { flex-basis: 43px; line-height: 40px; }
+:root[data-mac-material] .mg-sidebar nav { padding: 0 3px 12px; overflow-x: hidden; }
+:root[data-mac-material] .mg-sidebar :is(nav > button, .mg-branch) { border-radius: 12px; }
+:root[data-mac-material] .mg-branch button { background: transparent; }
+:root[data-mac-material] .mg-branch[data-active=false]:hover { background: var(--hover); }
+:root[data-mac-material] .mg-branch[data-active=false]:active { background: var(--pressed); }
+:root[data-mac-material] .mg-sidebar button:active { scale: none; }
+:root[data-mac-material] .mg-branch button:focus-visible { outline-offset: -2px; }
+:root[data-mac-material] .mg-sidebar nav > .mg-pin { max-width: calc(100% - 20px); padding-inline: 4px; }
+:root[data-mac-material] .mg-sidebar nav > button[aria-current=true] { background: var(--mac-selection); }
+:root[data-mac-material] .mg-sidebar nav > button[aria-current=true] svg { fill: currentColor; }
+:root[data-mac-material] :is(.mg-source-actions, .mg-footer) { flex: 0 0 49px; border-color: var(--pressed); }
+:root[data-mac-material] .mg-footer { margin: 0 18px var(--sidebar-inset); padding: 0; background: transparent; }
+:root[data-mac-material] .mg-footer > span { border-right: 0; }
+:root[data-mac-material] .mg-header button.mg-title { color: var(--text); }
+:root[data-mac-material] :is(.mg-search, .mg-layout, .mg-layout button, .mg-types button) { border-radius: 18px; }
+:root[data-mac-sidebar] :is(.mg-main, .mpic-gallery, .mg-sidebar), :root[data-mac-sidebar] {
+  transition-property: color, border-color;
+}
+:root[data-mac-sidebar] .mg-main { background: var(--bg); }
+:root[data-mac-sidebar][data-mac-material=glass]:has(.mpic-gallery[data-sidebar=true]),
+:root[data-mac-sidebar][data-mac-material=glass] .mpic-gallery[data-sidebar=true] {
+  background: transparent;
+}
+:root[data-mac-sidebar][data-mac-material=glass] .mg-sidebar {
+  background: transparent;
+  box-shadow: 0 0 0 16px var(--bg);
+  clip-path: inset(-8px 0 -8px -8px);
+}
 
 .mg-main { flex: 1; }
 .mg-header, .mg-types, .mg-footer, .mg-warning, .mg-size, .mg-layout, .mg-search, .mg-types label {

@@ -26,18 +26,66 @@
   const current = name => get('.vw-title')?.textContent.includes(name) && get('.vw-stage img')?.naturalWidth
   const theme = () => document.documentElement.dataset.theme
   const dock = () => get('.vw-dock').getBoundingClientRect()
+  const backdrop = selector => {
+    const style = getComputedStyle(get(selector))
+    return style.backdropFilter || style.webkitBackdropFilter
+  }
   const mediaTiles = () => document.querySelectorAll('.mg-tile:not(.mg-folder)')
   const doubleClick = element => element.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))
+  const doubleClickTitle = element => {
+    for (const type of ['mousedown','mouseup']) {
+      element.dispatchEvent(new MouseEvent(type, {bubbles:true,button:0,detail:2,clientX:340,clientY:25}))
+    }
+  }
   try {
     await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
     await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
+    window.dispatchEvent(new CustomEvent('mpic-menu', {detail:'update'}))
+    await wait('smoke updates disabled', () => get('.mp-message')?.textContent.includes('测试版本不检查更新'))
+    get('[aria-label="关闭提示"]').click()
     if (navigator.platform.startsWith('Mac')) {
+      const root = document.documentElement
+      await wait('macOS material', () => ['glass', 'solid'].includes(root.dataset.macMaterial))
+      const material = root.dataset.macMaterial
+      const width = innerWidth, height = innerHeight
+      doubleClickTitle(get('.vw-title'))
+      await wait('title zoom', () => innerWidth !== width || innerHeight !== height)
+      await pause(350)
+      doubleClickTitle(get('.vw-tools'))
+      await wait('title restore', () => innerWidth === width && innerHeight === height)
+      await wait(`native sidebar ${root.dataset.macSidebar}`, () => ['liquidGlassRegular','sidebar'].includes(root.dataset.macSidebar))
+      root.dataset.macMaterial = 'solid'
+      await wait('opaque controls', () => backdrop('.vw-dock') === 'none')
+      root.dataset.macMaterial = material
       await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event:'smoke-folder-drop', payload:null})
       await wait('drop folder into viewer', () => get('.mg-branch[data-active=true]')?.textContent.includes('media') &&
         !get('.mg-pin') && !get('.drop-frame') && mediaTiles().length === 4)
       await wait('subfolder before media', () => get('.mg-tile')?.classList.contains('mg-folder') && get('.mg-folder').textContent === '旅行')
+      const toggle = get('[aria-label="切换侧栏"]')
+      toggle.click()
+      await wait('sidebar collapsed', () => !get('.mg-sidebar'))
+      toggle.click()
+      await wait('sidebar restored', () => get('.mg-sidebar'))
+      const sidebar = get('.mg-sidebar')
+      if (sidebar.getAnimations().some(animation => animation.effect.getKeyframes().some(frame => frame.translate && frame.translate !== 'none'))) {
+        throw new Error('sidebar slides under fixed window controls')
+      }
+      const transparent = element => getComputedStyle(element).backgroundColor === 'rgba(0, 0, 0, 0)'
+      const actions = get('.mg-source-actions')
+      const footer = get('.mg-footer')
+      await wait('aligned bottom bars', () => actions.getBoundingClientRect().top === footer.getBoundingClientRect().top && actions.offsetHeight === footer.offsetHeight &&
+        transparent(footer) && footer.getBoundingClientRect().left > sidebar.getBoundingClientRect().right)
+      if (material === 'glass') {
+        await wait('native sidebar exposed', () => transparent(root) && transparent(get('.mpic-gallery')) &&
+          transparent(sidebar) && !transparent(get('.mg-main')) && !get('.mg-reflection'))
+        root.dataset.macMaterial = 'solid'
+        await wait('opaque sidebar', () => !transparent(sidebar) && !transparent(root))
+        root.dataset.macMaterial = material
+      }
       get('.mg-folder').click()
       await wait('select folder without opening', () => get('.mg-folder[aria-selected=true]') && mediaTiles().length === 4 && !get('.mg-rating'))
+      await wait('no trailing count divider', () => getComputedStyle(get('.mg-footer > span')).borderRightWidth === '0px')
+      await wait('sidebar alignment', () => get('.mg-main').offsetLeft === 209)
       doubleClick(get('.mg-folder'))
       await wait('directory with only subfolders', () => get('.mg-title')?.textContent === '旅行' && get('.mg-folder')?.textContent === '海边' && !get('.mg-empty'))
       key('ArrowRight')
@@ -50,6 +98,7 @@
       await wait('back to root', () => mediaTiles().length === 4 && !get('[aria-label="返回上一级"]'))
       doubleClick(mediaTiles()[0])
       await wait('open dropped folder image', () => current('01 灰阶'))
+      if (material === 'glass') await wait('glass image controls', () => backdrop('.vw-dock')?.includes('blur('))
     }
     await wait('floating controls', () => dock().bottom < get('.vw-strip').getBoundingClientRect().top && theme() === 'dark')
     wheel(-1)
@@ -92,6 +141,12 @@
     wheel(-1)
     get('[aria-label="外观"] button:nth-child(2)').click()
     await wait('light theme', () => theme() === 'light' && getComputedStyle(get('.vw-root')).colorScheme === 'light')
+    if (document.documentElement.dataset.macMaterial === 'glass') {
+      await wait('borderless light dock', () => {
+        const style = getComputedStyle(get('.vw-dock'))
+        return style.borderTopWidth === '0px' && !style.boxShadow.includes('inset') && dock().height === 50
+      })
+    }
     get('[aria-label="外观"] button:first-child').click()
     await wait('system theme', () => get('[aria-label="外观"] button:first-child').ariaPressed === 'true' && theme() === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
     get('[aria-label="外观"] button:nth-child(2)').click()
@@ -124,6 +179,7 @@
     await wait('video metadata', () => get('video')?.duration > 1)
     const video = get('video')
     await wait('unobstructed controls', () => dock().top >= video.getBoundingClientRect().bottom && !get('.vw-scale'))
+    if (document.documentElement.dataset.macMaterial) await wait('opaque video controls', () => backdrop('.vw-dock') === 'none')
     video.muted = true
     await video.play()
     await wait('video playback', () => video.currentTime > 0.25)

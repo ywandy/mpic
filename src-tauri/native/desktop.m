@@ -3,6 +3,38 @@
 #import <WebKit/WebKit.h>
 #include <sys/attr.h>
 
+static NSString *layout_sidebar(NSView *content) {
+    for (NSView *effect in content.subviews) {
+        BOOL glass = [effect isKindOfClass:NSClassFromString(@"NSGlassEffectView")];
+        BOOL sidebar = [effect isKindOfClass:NSVisualEffectView.class] &&
+            ((NSVisualEffectView *)effect).material == NSVisualEffectMaterialSidebar;
+        if (!glass && !sidebar) continue;
+        effect.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
+        effect.frame = NSMakeRect(8, 8, 201, NSHeight(content.bounds) - 16);
+        return glass ? @"liquidGlassRegular" : @"sidebar";
+    }
+    return @"";
+}
+
+void mpic_apply_material(void *view) {
+    WKWebView *web = (__bridge WKWebView *)view;
+    NSString *sidebar = layout_sidebar(web.window.contentView);
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    BOOL solid = workspace.accessibilityDisplayShouldReduceTransparency || workspace.accessibilityDisplayShouldIncreaseContrast;
+    [web callAsyncJavaScript:@"const root = document.documentElement.dataset; root.macMaterial = material;"
+                               "if (sidebar) root.macSidebar = sidebar; else delete root.macSidebar"
+                   arguments:@{@"material": solid ? @"solid" : @"glass", @"sidebar": sidebar}
+                     inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+void mpic_watch_material(void *view) {
+    __weak WKWebView *target = (__bridge WKWebView *)view;
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification) {
+            mpic_apply_material((__bridge void *)target);
+        }];
+}
+
 void mpic_trackpad(void *view) {
     __weak WKWebView *target = (__bridge WKWebView *)view;
     target.allowedTouchTypes |= NSTouchTypeMaskIndirect;
