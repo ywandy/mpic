@@ -29,6 +29,13 @@
   try {
     await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
     await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
+    if (navigator.platform.startsWith('Mac')) {
+      await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event:'smoke-folder-drop', payload:null})
+      await wait('drop folder into viewer', () => get('.mg-branch[data-active=true]')?.textContent.includes('media') &&
+        !get('.mg-pin') && !get('.drop-frame') && document.querySelectorAll('.mg-tile').length === 4)
+      get('.mg-tile').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))
+      await wait('open dropped folder image', () => current('01 灰阶'))
+    }
     await wait('floating controls', () => dock().bottom < get('.vw-strip').getBoundingClientRect().top && theme() === 'dark')
     wheel(-1)
     await wait('wheel zoom', zoomed)

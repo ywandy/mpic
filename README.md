@@ -1,4 +1,4 @@
-# mpic 0.6.0
+# mpic 0.6.1
 
 mpic 是基于 Tauri 2、Rust、React 和 TypeScript 的离线图片与视频查看器。macOS 14 及以上版本可用，通用应用包同时包含 Apple 芯片和 Intel 架构。
 
@@ -7,6 +7,8 @@ mpic 是基于 Tauri 2、Rust、React 和 TypeScript 的离线图片与视频查
 1. 双击 `dist/mpic-macOS-universal.dmg`，将窗口中的 `mpic.app` 拖到 `Applications`（应用程序）快捷方式。复制完成后推出 `mpic` 磁盘，从“应用程序”启动 mpic。升级前请先退出旧版。
 2. 在 Finder 中右键点击一张图片或一个视频，选择“打开方式”中的 mpic。也可以直接将文件拖入 mpic 窗口。
 3. 要改变某类文件的默认应用，打开菜单“mpic → 设置与默认打开方式…”，选择文件格式，点击“设为默认应用”，按系统提示确认。也可以在 Finder 中选择文件，按 `⌘I`，在“打开方式”中选 mpic 并点“全部更改…”。不同格式需分别设置。
+
+将文件夹从 Finder 拖到 mpic 窗口或 Dock 中的应用图标，松手后自动进入该文件夹的图库。一次拖入多个文件夹时，全部加入侧栏并打开第一个。重复拖入同一目录会刷新内容，侧栏只保留一个入口。移除图库入口会保留磁盘上的原件。
 
 本地包使用临时签名，未经 Apple 公证。从其他设备下载时 Gatekeeper 可能提示无法验证开发者。请只使用来自可信来源的构建，也可以在本机从源码构建。
 
@@ -117,4 +119,4 @@ open dist/mpic-macOS-universal.dmg
 - `src-tauri/native/` 包含 macOS 的 ImageIO、AVFoundation、AppKit 和旧版文件身份适配。旧版 SwiftUI 运行时已移除。
 - `Tests/` 包含前端行为和桌面窗口测试。Rust 单测随模块维护。
 
-详细结果见 [0.6.0 验收记录](docs/acceptance-0.6.0.md)。历史版本见 [0.5.0 验收记录](docs/acceptance-0.5.0.md)、[0.4.0 验收记录](docs/acceptance-0.4.0.md) 和 [首版验收记录](docs/acceptance.md)。
+0.6.1 通过 42 个桌面窗口检查点，包括用 AppKit 模拟将目录拖入看图窗口、进入图库和打开其中的图片。通过 macOS Launch Services 在隔离图库验证了冷启动、打开空目录和重复打开同一个中文目录。历史版本见 [0.6.0 验收记录](docs/acceptance-0.6.0.md)、[0.5.0 验收记录](docs/acceptance-0.5.0.md)、[0.4.0 验收记录](docs/acceptance-0.4.0.md) 和 [首版验收记录](docs/acceptance.md)。

@@ -88,6 +88,17 @@ fn main() {
         use tauri::Listener;
         builder
             .setup(|app| {
+                #[cfg(target_os = "macos")]
+                if let Some(window) = app.get_webview_window("main") {
+                    app.listen("smoke-folder-drop", move |_| {
+                        unsafe extern "C" {
+                            fn mpic_test_folder_drop(view: *mut std::ffi::c_void);
+                        }
+                        window
+                            .with_webview(|view| unsafe { mpic_test_folder_drop(view.inner()) })
+                            .unwrap();
+                    });
+                }
                 let handle = app.handle().clone();
                 app.listen("smoke-result", move |event| {
                     println!("mpic smoke {}", event.payload());
@@ -118,9 +129,9 @@ fn main() {
         .on_menu_event(|app, event| {
             let _ = app.emit("menu-action", event.id().as_ref());
         })
-        .on_webview_event(|webview, event| {
-            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                send_paths(webview.app_handle(), paths.clone());
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                send_paths(window.app_handle(), paths.clone());
             }
         })
         .register_asynchronous_uri_scheme_protocol("media", |context, request, responder| {

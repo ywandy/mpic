@@ -8,6 +8,10 @@ fn main() {
             println!("cargo:rerun-if-changed={path}");
             build.file(path);
         }
+        if std::env::var_os("CARGO_FEATURE_SMOKE").is_some() {
+            println!("cargo:rerun-if-changed=../Tests/folder-drop.m");
+            build.file("../Tests/folder-drop.m");
+        }
         build.compile("mpic_macos");
         for framework in [
             "Foundation",
