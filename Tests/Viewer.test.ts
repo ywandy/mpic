@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fitView, frameFor, panBy, swipeStep, zoomAt } from '../src/viewerGeometry.ts'
+import { fitView, frameFor, panBy, swipeStep, wheelAction, zoomAt } from '../src/viewerGeometry.ts'
 
 const viewport = { width: 900, height: 600, density: 2 }
 const photo = { width: 4000, height: 3000 }
@@ -35,4 +35,27 @@ test('横向轻扫越过阈值切一次，惯性结束后可反向切图', () =>
   assert.equal(swipeStep(swipe, 20, 0, 60), 1)
   assert.equal(swipeStep(swipe, 80, 0, 100), 0)
   assert.equal(swipeStep(swipe, -60, 0, 500), -1)
+  const trackpad = { time: 0, distance: 0, fired: false, trackpad: true }
+  assert.equal(swipeStep(trackpad, 60, 0, 10), 1)
+  assert.equal(swipeStep(trackpad, 50, 0, 470), 0)
+})
+
+test('滚轮按设置和 Option 临时互换，捏合始终缩放', () => {
+  const wheel = { deltaX: 0, deltaY: -3, deltaMode: 1, altKey: false, ctrlKey: false }
+  assert.equal(wheelAction(wheel, false), 'zoom')
+  assert.equal(wheelAction(wheel, true), 'navigate')
+  assert.equal(wheelAction({ ...wheel, altKey: true }, true), 'zoom')
+  assert.equal(wheelAction({ ...wheel, altKey: true }, false), 'navigate')
+  assert.equal(wheelAction({ ...wheel, ctrlKey: true }, true), 'pinch')
+  assert.equal(wheelAction({ ...wheel, deltaMode: 0, deltaY: 100 }, true), 'navigate')
+})
+
+test('双指倾斜滚动与平移不会被识别为滚轮刻度', () => {
+  const scroll = { deltaMode: 0, deltaX: 1, deltaY: -100, wheelDeltaY: 120, ctrlKey: false, altKey: false }
+  assert.equal(wheelAction(scroll, false), 'scroll')
+  assert.equal(wheelAction({ ...scroll, deltaX: 0, deltaY: 6, wheelDeltaY: -18 }, true), 'scroll')
+  assert.equal(wheelAction({ ...scroll, deltaX: 0, deltaY: -40 }, false), 'zoom')
+  assert.equal(wheelAction({ ...scroll, deltaX: 0, deltaY: -40 }, true, 2, true), 'scroll')
+  assert.equal(wheelAction({ ...scroll, deltaX: 0, deltaY: 3, wheelDeltaY: -9 }, false, 2, false), 'zoom')
+  assert.equal(swipeStep({ time: 0, distance: 0, fired: false }, 65, 60, 40), 0)
 })

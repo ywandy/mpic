@@ -7,14 +7,39 @@
   --muted: #acb3b9;
   --accent: #85dfcf;
   --gold: #ffc670;
+  --heart: #ffa6ba;
+  --hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --pressed: color-mix(in srgb, var(--text) 16%, transparent);
+  --tint: color-mix(in srgb, var(--accent) 14%, transparent);
+  --shadow: 0 8px 30px #0005, 0 1px 4px #0002;
+  --backdrop: #0007;
+  --fast: 100ms;
+  --quick: 150ms;
+  --enter: 250ms;
+  --ease: cubic-bezier(.22, 1, .36, 1);
   font: 13px/1.5 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
   color: var(--text);
   background: var(--bg);
   accent-color: var(--accent);
 }
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #fff;
+  --panel: #f2f4f5;
+  --line: #d9dee1;
+  --text: #202326;
+  --muted: #525c64;
+  --accent: #00695d;
+  --gold: #8b5300;
+  --heart: #b9234a;
+  --shadow: 0 8px 30px #15263420, 0 1px 4px #15263415;
+  --backdrop: #15263440;
+}
 html, body, #root { height: 100%; width: 100%; overflow: hidden; margin: 0; }
 button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .starting, .welcome { display: flex; height: 100%; flex-direction: column; align-items: center; justify-content: center; }
 .welcome { user-select: none; -webkit-user-select: none; }
@@ -28,15 +53,48 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 .welcome .gear { position: absolute; right: 16px; top: 12px; padding: 10px; background: none; }
 .welcome button:hover, .preferences button:hover { filter: brightness(1.12); }
 .welcome button:active, .preferences button:active { opacity: .72; }
-.preferences { width: min(360px, 80vw); background: var(--panel); color: var(--text); padding: 22px 26px 26px; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 20px 56px #0006; }
-.preferences::backdrop { background: #0007; }
+.preferences { width: min(380px, 80vw); max-height: calc(100vh - 86px); background: var(--panel); color: var(--text); padding: 20px 24px 24px; border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow); }
+.preferences::backdrop, .export-dialog::backdrop { background: var(--backdrop); }
 .preferences h2 { font-size: 17px; margin: 0; }
-.preferences hr { border: 0; border-top: 1px solid var(--line); margin: 22px 0; }
+.preferences hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
 .preferences header button, .mp-message button { padding: 6px; background: transparent; }
 .preferences header button:hover, .mp-message button:hover, .welcome .gear:hover { background: var(--line); }
 .preferences label { display: flex; align-items: center; gap: 8px; margin: 13px 0; }
-.preferences select { color: var(--text); background: var(--line); padding: 8px; border: 0; border-radius: 6px; flex: 1; }
+.preferences input { margin: 0; width: 15px; height: 15px; }
+.preferences select { color: var(--text); background: var(--bg); padding: 8px; border: 1px solid var(--line); border-radius: 6px; flex: 1; }
 .preferences p { color: var(--muted); }
-.mp-message { position: fixed; bottom: 62px; left: 50%; transform: translateX(-50%); background: var(--panel); color: var(--text); padding: 9px 12px 9px 16px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 5px 30px #0006; z-index: 20; overflow-wrap: anywhere; }
-.drop-frame { position: fixed; inset: 5px; pointer-events: none; border: 3px solid var(--accent); background: #85dfcf12; border-radius: 12px; z-index: 50; }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.pref-row { display: flex; align-items: center; margin: 13px 0; }
+.pref-row > span { flex: 0 0 84px; font-weight: 500; }
+.pref-row > div { flex: 1; display: flex; background: var(--hover); border-radius: 9px; padding: 3px; }
+.pref-row button { flex: 1; width: max-content; padding: 6px; gap: 5px; border-radius: 6px; background: transparent; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.pref-row button:hover { background: var(--hover); }
+.pref-row button[aria-pressed=true] { background: var(--bg); color: var(--accent); box-shadow: 0 1px 3px #0002; }
+.preferences .pref-help { font-size: 12px; line-height: 1.65; margin: 10px 0 16px; }
+.mp-message { position: fixed; bottom: 62px; left: 50%; transform: translateX(-50%); background: var(--panel); color: var(--text); padding: 9px 12px 9px 16px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 20; overflow-wrap: anywhere; }
+.drop-frame { position: fixed; inset: 5px; pointer-events: none; border: 3px solid var(--accent); background: var(--tint); border-radius: 12px; z-index: 50; }
+
+@keyframes mp-fade { from { opacity: 0; } }
+@keyframes mp-pop { from { opacity: 0; scale: .97; } }
+@keyframes mp-rise { from { opacity: 0; translate: 0 6px; } }
+@keyframes mp-panel { from { opacity: 0; translate: var(--slide, 10px) 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root, .mpic-gallery, .mg-sidebar, .mg-footer, .mg-search, .vw-root, .vw-tools, .vw-strip, .vw-inspector, .vw-dock, dialog {
+    transition: background-color var(--quick), border-color var(--quick), color var(--quick);
+  }
+  button, select, input, .mg-branch, .mg-image::after, .mg-tile, .mg-check > span {
+    transition: background-color var(--fast), color var(--fast), border-color var(--fast), opacity var(--fast), scale var(--fast);
+  }
+  button:enabled:active { scale: .96; }
+  .welcome, .mp-message { animation: mp-rise var(--enter) var(--ease); }
+  .mpic-gallery, .vw-root, .drop-frame, dialog[open]::backdrop { animation: mp-fade var(--quick) var(--ease); }
+  .mg-sidebar { --slide: -10px; }
+  .mg-sidebar, .vw-inspector { animation: mp-panel var(--enter) var(--ease); }
+  .mg-menu, .vw-menu, .preferences[open], .export-dialog[open] { animation: mp-pop var(--enter) var(--ease); }
+  .mg-menu { transform-origin: top left; }
+  .vw-menu { transform-origin: top right; }
+  .mg-options, .export-dialog details[open] .export-list { animation: mp-fade var(--quick); }
+  .export-dialog summary svg { transition: transform var(--quick) var(--ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, *::backdrop { animation: none !important; transition: none !important; }
+}

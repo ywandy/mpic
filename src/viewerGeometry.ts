@@ -50,13 +50,25 @@ export function zoomAt(area: Viewport, pixels: Size, view: View, zoom: View['zoo
   }
 }
 
-export function swipeStep(swipe: { time: number; distance: number; fired: boolean }, horizontal: number, vertical: number, time: number) {
-  if (time - swipe.time > 200) {
+type WheelInput = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'ctrlKey' | 'altKey'> & { wheelDeltaY?: number }
+export interface Swipe { time: number; distance: number; fired: boolean; trackpad?: boolean }
+
+export function wheelAction(input: WheelInput, navigates: boolean, density = 1, trackpad?: boolean) {
+  const { deltaMode, deltaX, deltaY, wheelDeltaY, ctrlKey, altKey } = input
+  if (ctrlKey) return 'pinch'
+  if (!deltaY || deltaX) return 'scroll'
+  const tick = wheelDeltaY ? wheelDeltaY % 120 === 0 || (wheelDeltaY * density) % 120 === 0 : Math.abs(deltaY) >= 50
+  if (!deltaMode && (trackpad ?? (!tick && !altKey))) return 'scroll'
+  return navigates !== altKey ? 'navigate' : 'zoom'
+}
+
+export function swipeStep(swipe: Swipe, horizontal: number, vertical: number, time: number) {
+  if (!swipe.trackpad && time - swipe.time > 200) {
     swipe.distance = 0
     swipe.fired = false
   }
   swipe.time = time
-  if (swipe.fired || Math.abs(horizontal) <= Math.abs(vertical)) return 0
+  if (swipe.fired || Math.abs(horizontal) <= Math.abs(vertical) * 1.4) return 0
   swipe.distance += horizontal
   if (Math.abs(swipe.distance) < 44) return 0
   swipe.fired = true

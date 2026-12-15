@@ -2,11 +2,12 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import type { ReactNode, RefObject } from 'react'
 import {
   Check, ChevronLeft, ChevronRight, CircleEllipsis, CircleX, Copy, FolderOpen, Heart,
-  Info, LayoutGrid, Play, Scan, Share, Star, TriangleAlert, X, ZoomIn, ZoomOut,
+  Info, LayoutGrid, Play, Scan, Settings, Share, Star, TriangleAlert, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { getInfo, mediaURL, reveal, startDrag } from './bridge'
 import type { FileEntry, MediaInfo, MediaItem, ViewerProps } from './types'
 import { usePhoto } from './usePhoto'
+import type { Swipe } from './viewerGeometry'
 import './viewer.css'
 
 function identity(file: FileEntry) {
@@ -41,7 +42,7 @@ function Inspector({ file, props, close }: { file: FileEntry; props: ViewerProps
   ].filter(([, value]) => value)
   const seconds = Math.round(info?.duration ?? 0)
   const bytes = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
-  return <aside className="vw-inspector" aria-label="文件信息">
+  return <>
     <div className="vw-line"><strong>文件信息</strong><button title="关闭信息栏" onClick={close}><X size={15} /></button></div>
     <div className="vw-name">{props.clipboard ? '剪贴板' : file.name}</div>
     {item.raw && <div className="vw-pair" role="group" aria-label="查看原件">
@@ -65,7 +66,7 @@ function Inspector({ file, props, close }: { file: FileEntry; props: ViewerProps
     <hr />
     {props.clipboard ? <button className="vw-action" onClick={props.exportFiles}>另存副本…</button> :
       <button className="vw-action" onClick={() => reveal(file)}><FolderOpen size={14} />在 Finder 中显示</button>}
-  </aside>
+  </>
 }
 
 function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
@@ -90,7 +91,6 @@ function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
   }, [index, items.length])
 
   return <nav className="vw-strip" aria-label="底片带">
-    <button title="上一项  ←" disabled={index === 0} onClick={() => go(index - 1)}><ChevronLeft /></button>
     <div ref={track} className="vw-track" onScroll={measure} onWheel={event => {
       if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
     }}>
@@ -119,7 +119,6 @@ function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
         })}
       </div>
     </div>
-    <button title="下一项  →" disabled={index === items.length - 1} onClick={() => go(index + 1)}><ChevronRight /></button>
   </nav>
 }
 
@@ -150,10 +149,6 @@ function MenuActions({ props, file, rating }: { props: ViewerProps; file: FileEn
       <button onClick={() => reveal(file)}>在 Finder 中显示</button>
     </>}
     <button onClick={props.exportFiles}><Share size={14} />{clipboard ? '另存副本…' : '导出副本…'}<kbd>⌘E</kbd></button>
-    <hr />
-    <button aria-pressed={settings.wheelNavigates} onClick={() => updateSettings({ wheelNavigates: !settings.wheelNavigates })}>
-      鼠标滚轮切图{settings.wheelNavigates && <Check size={14} />}
-    </button>
   </>
 }
 
@@ -191,7 +186,7 @@ interface CurrentProps {
   setImmersive: (value: boolean) => void
   inspecting: boolean
   setInspecting: (value: boolean) => void
-  swipe: RefObject<{ time: number; distance: number; fired: boolean }>
+  swipe: RefObject<Swipe>
 }
 
 function Current({ props, file, immersive, setImmersive, inspecting, setInspecting, swipe }: CurrentProps) {
@@ -235,7 +230,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     else if (!event.metaKey && key === 'escape') action = menu ? closeMenu : immersive ? () => setImmersive(false) : props.back
     else if (!event.metaKey && key === 'f') action = () => setImmersive(!immersive)
     else if (!event.metaKey && !movie && key === 'z') action = () => photo.peek(true)
-    else if (!event.metaKey && movie && key === ' ') action = () => {
+    else if (!event.metaKey && movie && key === ' ' && !(event.target instanceof HTMLButtonElement)) action = () => {
       const player = video.current
       if (player?.paused) void player.play().catch(error => {
         if (error.name !== 'AbortError' && player.isConnected) props.error('无法播放视频')
@@ -278,36 +273,21 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
 
   const favorite = item.mark === 'favorite'
   const name = clipboard ? '剪贴板' : file.name
-  return <div className="vw-main">
+  return <>
     <header ref={toolbar} className="vw-tools" data-tauri-drag-region>
       <button className="vw-back" title="返回图库" onClick={props.back}><LayoutGrid size={15} />图库</button>
       <div className="vw-title" data-tauri-drag-region aria-live="polite">
         <strong title={name}><span>{name.slice(0, -10)}</span>{name.slice(-10)}</strong>
         <span>{props.subset && '仅已选　'}{index + 1} / {items.length}</span>
       </div>
-      {!movie && <>
-        <button title="缩小  −" disabled={!ready || !photo.canReduce} onClick={() => photo.scale(0.8)}><ZoomOut /></button>
-        <button className="vw-scale" title="适合窗口  ⌘0" onClick={photo.fit}>
-          {photo.fitted || photo.native ? '适合' : `${photo.zoom.toFixed(1)}×`}
-        </button>
-        <button title="放大  +" disabled={!ready || !photo.canEnlarge} onClick={() => photo.scale(1.25)}><ZoomIn /></button>
-        <button className="vw-scale" title="原始像素  ⌘2" disabled={!ready || photo.detailFailed} aria-pressed={photo.native}
-          onClick={() => photo.actual()}>100%</button>
-        <i />
-      </>}
-      <button title="文件信息  ⌘I" aria-pressed={inspecting && !immersive} onClick={toggleInfo}><Info /></button>
-      <button title={immersive ? '退出沉浸  Esc' : '沉浸  F'} aria-pressed={immersive} onClick={() => setImmersive(!immersive)}><Scan /></button>
-      <i />
-      {!clipboard && <>
-        <button title={favorite ? '取消收藏  U' : '收藏  P'} aria-pressed={favorite}
-          onClick={() => props.mark(favorite ? 'none' : 'favorite')}><Heart fill={favorite ? 'currentColor' : 'none'} /></button>
-        {popup('rating', '评分与标记', <>
-          {item.mark === 'rejected' ? <CircleX /> : <Star fill={item.stars ? 'var(--gold)' : 'none'} color={item.stars ? 'var(--gold)' : undefined} />}
-          {item.stars > 0 && item.stars}
-        </>)}
-      </>}
+      {!clipboard && popup('rating', '评分与标记', <>
+        {item.mark === 'rejected' ? <CircleX /> : <Star fill={item.stars ? 'var(--gold)' : 'none'} color={item.stars ? 'var(--gold)' : undefined} />}
+        {item.stars > 0 && item.stars}
+      </>)}
+      <button title="浏览设置  ⌘," onClick={props.openSettings}><Settings /></button>
       {popup('files', '文件操作', <CircleEllipsis />)}
     </header>
+    <div className="vw-canvas" data-movie={movie}>
     <div ref={photo.stage} className="vw-stage" data-pan={!photo.fitted} {...(!movie && !failed ? photo.pointerEvents : {})}>
       {failed ? <div className="vw-failure" role="alert">
         <TriangleAlert /><strong>{movie ? '无法播放视频' : '无法显示图片'}</strong>
@@ -326,8 +306,27 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
       </>}
       {!failed && !ready && <span className="vw-loading" role="status">正在载入…</span>}
     </div>
-    {!immersive && inspecting && <Inspector props={props} file={file} close={() => setInspecting(false)} />}
-  </div>
+    <nav className="vw-dock" aria-label="常用操作">
+      <button title="上一项  ←" disabled={index === 0} onClick={() => props.go(index - 1)}><ChevronLeft /></button>
+      <button title="下一项  →" disabled={index === items.length - 1} onClick={() => props.go(index + 1)}><ChevronRight /></button>
+      <i />
+      {!movie && !failed && <>
+        <button title="缩小  −" disabled={!ready || !photo.canReduce} onClick={() => photo.scale(0.8)}><ZoomOut /></button>
+        <button className="vw-scale" title="适合窗口  ⌘0" aria-pressed={photo.fitted && !photo.native} onClick={photo.fit}>
+          {photo.fitted || photo.native ? '适合' : `${photo.zoom.toFixed(1)}×`}
+        </button>
+        <button title="放大  +" disabled={!ready || !photo.canEnlarge} onClick={() => photo.scale(1.25)}><ZoomIn /></button>
+        <button className="vw-scale" title="原始像素  ⌘2" disabled={!ready || photo.detailFailed} aria-pressed={photo.native}
+          onClick={() => photo.actual()}>100%</button>
+        <i />
+      </>}
+      {!clipboard && <button className="vw-favorite" title={favorite ? '取消收藏  U' : '收藏  P'} aria-pressed={favorite}
+        onClick={() => props.mark(favorite ? 'none' : 'favorite')}><Heart fill={favorite ? 'currentColor' : 'none'} /></button>}
+      <button title="文件信息  ⌘I" aria-pressed={inspecting && !immersive} onClick={toggleInfo}><Info /></button>
+      <button title={immersive ? '退出沉浸  Esc' : '沉浸  F'} aria-pressed={immersive} onClick={() => setImmersive(!immersive)}><Scan /></button>
+    </nav>
+    </div>
+  </>
 }
 
 export function Viewer(props: ViewerProps) {
@@ -335,24 +334,28 @@ export function Viewer(props: ViewerProps) {
   const [inspecting, setInspecting] = useState(false)
   const [idle, setIdle] = useState(false)
   const hideTimer = useRef<number | undefined>(undefined)
-  const swipe = useRef({ time: 0, distance: 0, fired: false })
+  const swipe = useRef<Swipe>({ time: 0, distance: 0, fired: false })
   const item = props.items[props.index]
-  function revealTools(keep = false) {
+  const movie = item?.kind === 'video'
+  function revealTools() {
     clearTimeout(hideTimer.current)
     setIdle(false)
-    if (immersive && !keep) hideTimer.current = window.setTimeout(() => setIdle(true), 2000)
+    if (immersive || !movie) hideTimer.current = window.setTimeout(() => setIdle(true), immersive ? 2000 : 3000)
   }
   useEffect(() => {
     revealTools()
     return () => clearTimeout(hideTimer.current)
-  }, [immersive])
+  }, [immersive, movie, props.index])
   if (!item) return null
   const file = props.showRaw && item.raw ? item.raw : item
-  return <div className="vw-root" data-immersive={immersive} data-idle={immersive && idle} onPointerMove={event => {
-    if (immersive) revealTools(file.kind === 'video' && event.clientY > event.currentTarget.getBoundingClientRect().bottom - 100)
-  }} onPointerLeave={() => { if (immersive) revealTools() }}>
-    <Current key={identity(file)} file={file} props={props} swipe={swipe} immersive={immersive}
-      setImmersive={setImmersive} inspecting={inspecting} setInspecting={setInspecting} />
+  return <div className="vw-root" data-immersive={immersive} data-idle={idle} onPointerMove={revealTools} onPointerDown={revealTools} onWheel={revealTools}>
+    <div className="vw-main">
+      <Current key={identity(file)} file={file} props={props} swipe={swipe} immersive={immersive}
+        setImmersive={setImmersive} inspecting={inspecting} setInspecting={setInspecting} />
+      {!immersive && inspecting && <aside className="vw-inspector" aria-label="文件信息">
+        <Inspector key={identity(file)} props={props} file={file} close={() => setInspecting(false)} />
+      </aside>}
+    </div>
     {!immersive && <Filmstrip {...props} />}
   </div>
 }

@@ -1,6 +1,64 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <WebKit/WebKit.h>
 #include <sys/attr.h>
+
+void mpic_trackpad(void *view) {
+    __weak WKWebView *target = (__bridge WKWebView *)view;
+    target.allowedTouchTypes |= NSTouchTypeMaskIndirect;
+    __block NSPoint start;
+    __block BOOL tracking = NO, fired = NO, lastTrackpad = NO;
+    __block NSTimeInterval lastScroll = 0;
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskGesture | NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *event) {
+        WKWebView *web = target;
+        if (!web.window.isKeyWindow || (event.window && event.window != web.window)) return event;
+        if (event.type == NSEventTypeScrollWheel) {
+            BOOL trackpad = event.phase != NSEventPhaseNone || event.momentumPhase != NSEventPhaseNone;
+            if (trackpad != lastTrackpad || (!trackpad && event.timestamp - lastScroll > 0.25) || event.phase == NSEventPhaseBegan) {
+                [web callAsyncJavaScript:@"window.dispatchEvent(new CustomEvent('mpic-scroll-start',{detail:trackpad}))"
+                               arguments:@{@"trackpad": @(trackpad)} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+            }
+            lastTrackpad = trackpad;
+            lastScroll = event.timestamp;
+            return event;
+        }
+        NSSet<NSTouch *> *touches = [event touchesMatchingPhase:NSTouchPhaseTouching inView:nil];
+        if (touches.count != 3) {
+            tracking = NO;
+            if (touches.count < 2) fired = NO;
+            if (touches.count > 3) fired = YES;
+            return event;
+        }
+        if (fired) return event;
+        NSPoint center = NSZeroPoint;
+        for (NSTouch *touch in touches) {
+            if (touch.type != NSTouchTypeIndirect || touch.isResting) return event;
+            center.x += touch.normalizedPosition.x / 3;
+            center.y += touch.normalizedPosition.y / 3;
+        }
+        if (!tracking) {
+            tracking = YES;
+            start = center;
+            return event;
+        }
+        CGFloat horizontal = center.x - start.x, vertical = center.y - start.y;
+        NSString *direction;
+        if (fabs(horizontal) >= 0.08 && fabs(horizontal) > fabs(vertical) * 1.4)
+            direction = horizontal < 0 ? @"left" : @"right";
+        else if (fabs(vertical) >= 0.10 && fabs(vertical) > fabs(horizontal) * 1.4)
+            direction = vertical > 0 ? @"up" : @"down";
+        else return event;
+
+        fired = YES;
+        NSPoint point = [web convertPoint:web.window.mouseLocationOutsideOfEventStream fromView:nil];
+        if (!web.isFlipped) point.y = NSHeight(web.bounds) - point.y;
+        [web callAsyncJavaScript:@"document.elementFromPoint(clientX,clientY)?.dispatchEvent(new CustomEvent('mpic-swipe',"
+                                    "{bubbles:true,detail:{direction,clientX,clientY}}))"
+                       arguments:@{@"direction": direction, @"clientX": @(point.x), @"clientY": @(point.y)}
+                         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+        return event;
+    }];
+}
 
 bool mpic_volume(const char *path, unsigned char *uuid) {
     struct attrlist attributes = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_UUID };

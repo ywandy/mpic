@@ -60,6 +60,11 @@ fn main() {
         .filter_map(|path| path.canonicalize().ok())
         .collect();
     *session.pending.lock().unwrap() = arguments;
+    let mut context = tauri::generate_context!();
+    if cfg!(feature = "smoke") {
+        context.config_mut().app.windows[0].background_throttling =
+            Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+    }
     let builder = tauri::Builder::default();
     #[cfg(not(feature = "smoke"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -94,7 +99,7 @@ fn main() {
                 });
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(40));
+                    std::thread::sleep(std::time::Duration::from_secs(70));
                     handle.exit(2);
                 });
                 Ok(())
@@ -152,9 +157,22 @@ fn main() {
             commands::export_one,
             commands::cancel_export
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("无法启动 mpic")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Ready => {
+                unsafe extern "C" {
+                    fn mpic_trackpad(view: *mut std::ffi::c_void);
+                }
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(error) = window.with_webview(|view| unsafe {
+                        mpic_trackpad(view.inner());
+                    }) {
+                        eprintln!("无法启用三指手势：{error}");
+                    }
+                }
+            }
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => send_paths(
                 app,

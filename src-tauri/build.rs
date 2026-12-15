@@ -12,6 +12,7 @@ fn main() {
         for framework in [
             "Foundation",
             "AppKit",
+            "WebKit",
             "ImageIO",
             "CoreGraphics",
             "AVFoundation",

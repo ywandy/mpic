@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, useReducer } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useReducer } from 'react'
 import { createRoot } from 'react-dom/client'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { FolderPlus, Images, Settings as Cog, X } from 'lucide-react'
+import { FolderPlus, Images, Monitor, Moon, Settings as Cog, Sun, X } from 'lucide-react'
 import { Gallery } from './Gallery'
 import { Viewer } from './Viewer'
 import { ExportDialog } from './ExportDialog'
@@ -12,6 +12,22 @@ import * as api from './bridge'
 import './style.css'
 
 const formats = ['jpg','png','gif','tiff','bmp','webp','heic','heif','avif','dng','arw','cr2','cr3','nef','raf','rw2','mp4','mov','m4v']
+const appearances = [['system', '跟随系统', Monitor], ['light', '浅色', Sun], ['dark', '深色', Moon]] as const
+
+function useAppearance(theme?: Settings['theme']) {
+  useLayoutEffect(() => {
+    if (!theme) return
+    const system = matchMedia('(prefers-color-scheme: dark)')
+    const apply = () => {
+      document.documentElement.dataset.theme = theme === 'system' ? (system.matches ? 'dark' : 'light') : theme
+    }
+    apply()
+    void getCurrentWindow().setTheme(theme === 'system' ? null : theme).catch(api.notifyError)
+    if (theme !== 'system') return
+    system.addEventListener('change', apply)
+    return () => system.removeEventListener('change', apply)
+  }, [theme])
+}
 
 function Preferences({ session, close }: { session: Session; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -19,7 +35,7 @@ function Preferences({ session, close }: { session: Session; close: () => void }
   const [message, report] = useState('')
   const [pending, wait] = useState(false)
   useEffect(() => { ref.current?.showModal() }, [])
-  const option = (name: keyof Pick<Settings, 'wheelNavigates' | 'autoAdvance' | 'historyEnabled'>, label: string) =>
+  const option = (name: 'autoAdvance' | 'historyEnabled', label: string) =>
     <label className="setting"><input type="checkbox" checked={session.settings[name]} onChange={event => session.updateSettings({ [name]: event.target.checked })} />{label}</label>
   async function apply() {
     wait(true)
@@ -29,7 +45,15 @@ function Preferences({ session, close }: { session: Session; close: () => void }
   }
   return <dialog ref={ref} className="preferences" aria-label="设置" onCancel={close}>
     <header><h2>浏览设置</h2><button aria-label="关闭设置" onClick={close}><X size={17}/></button></header>
-    {option('wheelNavigates', '鼠标滚轮切图，关闭时缩放')}
+    <div className="pref-row"><span>外观</span><div role="group" aria-label="外观">
+      {appearances.map(([theme, label, Icon]) => <button key={theme} aria-pressed={session.settings.theme === theme}
+        onClick={() => session.updateSettings({ theme })}><Icon size={15}/>{label}</button>)}
+    </div></div>
+    <div className="pref-row"><span>鼠标滚轮</span><div role="group" aria-label="鼠标滚轮">
+      <button aria-pressed={!session.settings.wheelNavigates} onClick={() => session.updateSettings({ wheelNavigates: false })}>缩放图片</button>
+      <button aria-pressed={session.settings.wheelNavigates} onClick={() => session.updateSettings({ wheelNavigates: true })}>切换图片</button>
+    </div></div>
+    <p className="pref-help">按住 Option（Alt）滚动可临时切换功能。<br/>双指捏合缩放，适屏时横扫换图，放大后滑动平移。<br/>macOS 三指左右换图，上下缩放，系统手势优先。</p>
     {option('autoAdvance', '收藏或淘汰后自动切到下一张')}
     {option('historyEnabled', '记录图库最近浏览的 100 项')}
     <hr />
@@ -55,6 +79,7 @@ function Welcome({ session, settings }: { session: Session; settings: () => void
 function App() {
   const [, redraw] = useReducer((value: number) => value + 1, 0)
   const [session, setSession] = useState<Session>()
+  useAppearance(session?.settings.theme)
   const [message, report] = useState('')
   const [showSettings, settings] = useState(false)
   const [exporting, setExport] = useState<MediaItem[]>()
@@ -164,7 +189,7 @@ function App() {
   const openSettings = () => settings(true)
   return <>
     {session.viewing && session.current ? <Viewer {...common} showRaw={session.showRaw} toggleRaw={session.toggleRaw}
-      go={session.go} back={session.back} clipboard={session.clipboard} subset={Boolean(session.subset)} />
+      go={session.go} back={session.back} openSettings={openSettings} clipboard={session.clipboard} subset={Boolean(session.subset)} />
     : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
       selected={session.selected} select={session.select} selectAll={session.selectAll} clear={session.clear} open={session.open}
       browse={session.browse} browseQuick={session.browseQuick} addFolder={session.addFolder} removeFolder={session.removeFolder}

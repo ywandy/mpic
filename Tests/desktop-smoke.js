@@ -3,23 +3,97 @@
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
   const results = []
   const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event: 'smoke-result', payload})
+  const started = performance.now()
+  let waiting = 'startup'
+  setTimeout(() => report({status:'TIMEOUT', waiting, results, visibility:document.visibilityState}), 60000)
   async function wait(label, check) {
-    for (let count = 0; count < 80; count++) {
+    waiting = label
+    const limit = performance.now() + 5000
+    while (performance.now() < limit) {
       if (check()) { results.push(label); return }
       await pause(60)
     }
     throw new Error(label)
   }
   const key = (value, meta = false) => document.body.dispatchEvent(new KeyboardEvent('keydown', {key:value,metaKey:meta,bubbles:true,cancelable:true}))
+  const wheel = (deltaY, options = {}) => get('.vw-stage').dispatchEvent(new WheelEvent('wheel', {
+    clientX: 400, clientY: 300, deltaMode: 1, deltaY, cancelable: true, ...options,
+  }))
+  const swipe = direction => get('.vw-stage').dispatchEvent(new CustomEvent('mpic-swipe', {
+    detail: { direction, clientX: 400, clientY: 300 }, bubbles: true,
+  }))
+  const zoomed = () => get('.vw-stage')?.dataset.pan === 'true'
+  const current = name => get('.vw-title')?.textContent.includes(name) && get('.vw-stage img')?.naturalWidth
+  const theme = () => document.documentElement.dataset.theme
+  const dock = () => get('.vw-dock').getBoundingClientRect()
   try {
     await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
     await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
+    await wait('floating controls', () => dock().bottom < get('.vw-strip').getBoundingClientRect().top && theme() === 'dark')
+    wheel(-1)
+    await wait('wheel zoom', zoomed)
+    swipe('down')
+    await wait('three-finger zoom out', () => !zoomed())
+    swipe('up')
+    await wait('three-finger zoom in', zoomed)
+    swipe('left')
+    await wait('three-finger next when zoomed', () => current('02.png') && !zoomed())
+    swipe('right')
+    await wait('three-finger previous', () => current('01 灰阶'))
+    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gestureend', 1.5]]) {
+      get('.vw-stage').dispatchEvent(Object.assign(new Event(type, {cancelable:true}), {scale, clientX:400, clientY:300}))
+    }
+    await wait('two-finger pinch', zoomed)
+    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
+    wheel(0, {deltaMode:0, deltaX:70})
+    await pause(100)
+    if (!current('01 灰阶') || !zoomed()) throw new Error('panning changed item')
+    get('.vw-dock button[title^="适合窗口"]').click()
+    await wait('dock fit', () => !zoomed())
+    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
+    wheel(0, {deltaMode:0, deltaX:52})
+    await wait('two-finger next', () => current('02.png'))
+    await pause(260)
+    wheel(0, {deltaMode:0, deltaX:52})
+    await pause(100)
+    if (!current('02.png')) throw new Error('inertial swipe skipped an item')
+    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
+    wheel(0, {deltaMode:0, deltaX:-52})
+    await wait('new swipe after momentum', () => current('01 灰阶'))
+    get('.vw-dock button[title^="下一项"]').click()
+    await wait('dock next', () => current('02.png'))
+    get('.vw-dock button[title^="上一项"]').click()
+    await wait('dock previous', () => current('01 灰阶'))
+    get('button[title^="浏览设置"]').click()
+    await wait('preferences', () => get('.preferences[open]'))
+    swipe('left')
+    wheel(-1)
+    get('[aria-label="外观"] button:nth-child(2)').click()
+    await wait('light theme', () => theme() === 'light' && getComputedStyle(get('.vw-root')).colorScheme === 'light')
+    get('[aria-label="外观"] button:first-child').click()
+    await wait('system theme', () => get('[aria-label="外观"] button:first-child').ariaPressed === 'true' && theme() === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+    get('[aria-label="外观"] button:nth-child(2)').click()
+    get('[aria-label="鼠标滚轮"] button:last-child').click()
+    await wait('wheel mode', () => get('[aria-label="鼠标滚轮"] button:last-child').ariaPressed === 'true')
+    get('[aria-label="关闭设置"]').click()
+    await wait('modal input isolation', () => !get('dialog[open]') && current('01 灰阶') && !zoomed() && !get('.mp-message'))
+    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: false }))
+    wheel(-1, {altKey:true})
+    await wait('temporary wheel zoom', zoomed)
+    wheel(1)
+    await wait('wheel next', () => current('02.png'))
+    wheel(-1)
+    await wait('wheel previous', () => current('01 灰阶'))
     key('i',true)
     await wait('EXIF', () => get('.vw-inspector')?.textContent.includes('1/125'))
+    await wait('inspector clears dock', () => dock().right < get('.vw-inspector').getBoundingClientRect().left)
     key('2',true)
     await wait('original', () => get('.vw-stage img:nth-of-type(2)')?.naturalWidth === 1200 || get('button[title^="原始像素"]')?.getAttribute('aria-pressed') === 'true')
     key('f')
     await wait('immersive', () => get('.vw-root')?.dataset.immersive === 'true')
+    await wait('auto hide', () => get('.vw-root')?.dataset.idle === 'true')
+    get('.vw-stage').dispatchEvent(new PointerEvent('pointermove', {bubbles:true}))
+    await wait('reveal on motion', () => get('.vw-root')?.dataset.idle === 'false')
     key('Escape')
     await pause(120)
     key('ArrowRight')
@@ -27,6 +101,7 @@
     key('ArrowRight')
     await wait('video metadata', () => get('video')?.duration > 1)
     const video = get('video')
+    await wait('unobstructed controls', () => dock().top >= video.getBoundingClientRect().bottom && !get('.vw-scale'))
     video.muted = true
     await video.play()
     await wait('video playback', () => video.currentTime > 0.25)
@@ -34,6 +109,7 @@
     await wait('video seek', () => video.currentTime >= 2 && !video.seeking)
     key('Escape')
     await wait('grid', () => document.querySelectorAll('.mg-tile').length === 4)
+    await wait('light gallery', () => getComputedStyle(get('.mpic-gallery')).colorScheme === 'light')
     await wait('thumbnails', () => [...document.querySelectorAll('.mg-image img')].filter(image => image.naturalWidth > 0).length === 4)
     const tile = get('.mg-tile')
     tile.click()
@@ -44,7 +120,8 @@
     await wait('undo', () => !tile.querySelector('.mg-mark'))
     key('e',true)
     await wait('export sheet', () => get('dialog[open]')?.textContent.includes('导出副本'))
-    await report({status:'PASSED', results})
+    await wait('light export', () => getComputedStyle(get('.export-dialog')).colorScheme === 'light' && !get('.mp-message'))
+    await report({status:'PASSED', results, elapsedMs: Math.round(performance.now() - started)})
   } catch (error) {
     await report({status:'FAILED',results,error:String(error),body:document.body.innerText.slice(0,240),video:get('video')?.error?.message})
   }

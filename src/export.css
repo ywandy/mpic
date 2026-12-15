@@ -7,15 +7,13 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--panel);
-  box-shadow: 0 20px 72px #0009;
+  box-shadow: var(--shadow);
   color: var(--text);
-  color-scheme: dark;
   font: 13px/1.5 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   font-variant-numeric: tabular-nums;
   overscroll-behavior: contain;
 }
 
-.export-dialog::backdrop { background: #0008; }
 .export-body { padding: 22px 24px; }
 .export-body, .export-body form { display: flex; flex-direction: column; gap: 16px; }
 .export-row, .export-actions, .export-switch, .export-dialog summary, .export-dialog button {

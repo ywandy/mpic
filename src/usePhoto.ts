@@ -1,9 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent, RefObject } from 'react'
-import { fitScale, fitView, frameFor, panBy, swipeStep, zoomAt } from './viewerGeometry'
-import type { Point, Size, Viewport } from './viewerGeometry'
-
-type Swipe = Parameters<typeof swipeStep>[0]
+import { fitScale, fitView, frameFor, panBy, swipeStep, wheelAction, zoomAt } from './viewerGeometry'
+import type { Point, Size, Swipe, Viewport } from './viewerGeometry'
 
 function localPoint(element: HTMLElement, event: { clientX: number; clientY: number }) {
   const rect = element.getBoundingClientRect()
@@ -30,7 +28,7 @@ function useViewport(stage: RefObject<HTMLDivElement | null>) {
   return area
 }
 
-export function usePhoto(enabled: boolean, wheelNavigates: boolean, move: (delta: number) => void, swipe: RefObject<Swipe>) {
+export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta: number) => void, swipe: RefObject<Swipe>) {
   const stage = useRef<HTMLDivElement>(null)
   const area = useViewport(stage)
   const [preview, setPreview] = useState<Size>()
@@ -44,6 +42,7 @@ export function usePhoto(enabled: boolean, wheelNavigates: boolean, move: (delta
   const hover = useRef<Point | undefined>(undefined)
   const drag = useRef<Point | null>(null)
   const holdTimer = useRef<number | undefined>(undefined)
+  const pinching = useRef(false)
   const checking = !detailFailed && (holding || keyHeld) && view.zoom !== 'actual'
   const wantsDetail = !detailFailed && (pending !== undefined || checking || view.zoom !== 1)
   const pixels = original ?? preview ?? area
@@ -77,7 +76,7 @@ export function usePhoto(enabled: boolean, wheelNavigates: boolean, move: (delta
   }
 
   function scale(factor: number, point?: Point) {
-    if (!preview || checking) return
+    if (!canZoom || !preview || checking || !Number.isFinite(factor) || factor <= 0) return
     setPending(undefined)
     setView(previous => {
       const current = previous.zoom === 'actual' ? actualZoom : previous.zoom
@@ -138,55 +137,83 @@ export function usePhoto(enabled: boolean, wheelNavigates: boolean, move: (delta
     onPointerCancel: release,
   }
 
+  function blocked() {
+    return checking || drag.current || document.querySelector('dialog[open], .vw-menu')
+  }
+
   const wheel = useEffectEvent((event: WheelEvent) => {
+    if (blocked()) return
+    const { deltaX, deltaY, timeStamp } = event
+    const element = stage.current!
+    if (event.target instanceof HTMLVideoElement && event.clientY > element.getBoundingClientRect().bottom - 64) return
     event.preventDefault()
-    if (checking) return
-    const { deltaX, deltaY, deltaMode, ctrlKey, timeStamp } = event
-    const point = localPoint(stage.current!, event)
-    const ticks = (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY
-    const wheelTick = ticks && (ticks % 120 === 0 || (ticks * area.density) % 120 === 0)
-    const mouse = deltaMode !== 0 || (!deltaX && (wheelTick || (!ticks && Math.abs(deltaY) >= 50)))
-    if (ctrlKey) scale(Math.exp(-deltaY * 0.01), point)
-    else if (mouse && deltaY) {
-      if (wheelNavigates) move(Math.sign(deltaY))
-      else scale(1.15 ** -Math.sign(deltaY), point)
-    } else if (view.zoom !== 1) pan(-deltaX, -deltaY)
+    if (pinching.current) return
+    const action = wheelAction(event, wheelNavigates, area.density, swipe.current.trackpad)
+    if (action === 'pinch') scale(Math.exp(-deltaY * 0.01), localPoint(element, event))
+    else if (action === 'navigate') move(Math.sign(deltaY))
+    else if (action === 'zoom') scale(1.15 ** -Math.sign(deltaY), localPoint(element, event))
+    else if (view.zoom !== 1 && canZoom) pan(-deltaX, -deltaY)
     else {
       const step = swipeStep(swipe.current, deltaX, deltaY, timeStamp)
       if (step) move(step)
     }
   })
 
-  const pinch = useEffectEvent((factor: number, point: Point) => scale(factor, point))
+  const threeFinger = useEffectEvent((event: Event) => {
+    if (blocked() || pinching.current) return
+    const input = (event as CustomEvent<{ direction: string; clientX: number; clientY: number }>).detail
+    swipe.current = { time: event.timeStamp, distance: 0, fired: true, trackpad: true }
+    if (input.direction === 'left') move(1)
+    else if (input.direction === 'right') move(-1)
+    else if (input.direction === 'up' || input.direction === 'down') {
+      scale(input.direction === 'up' ? 1.25 : 0.8, localPoint(stage.current!, input))
+    }
+  })
+
+  const pinch = useEffectEvent((factor: number, point: Point) => {
+    if (!blocked()) scale(factor, point)
+  })
   useEffect(() => {
-    if (!enabled) return
     const element = stage.current!
     let previousScale = 1
+    function beginScroll(event: Event) {
+      swipe.current = { time: event.timeStamp, distance: 0, fired: false, trackpad: (event as CustomEvent<boolean>).detail }
+    }
     function gesture(event: Event) {
       event.preventDefault()
       const input = event as MouseEvent & { scale: number }
-      if (event.type === 'gesturestart') previousScale = 1
-      else if (input.scale > 0) {
+      if (event.type === 'gesturestart') {
+        pinching.current = true
+        previousScale = 1
+      } else if (event.type === 'gestureend') pinching.current = false
+      else if (pinching.current && input.scale > 0) {
         pinch(input.scale / previousScale, localPoint(element, input))
         previousScale = input.scale
       }
     }
     function reset() {
+      pinching.current = false
       release()
       setKeyHeld(false)
     }
     window.addEventListener('blur', reset)
+    window.addEventListener('mpic-scroll-start', beginScroll)
     element.addEventListener('wheel', wheel, { passive: false })
+    element.addEventListener('mpic-swipe', threeFinger)
     element.addEventListener('gesturestart', gesture)
     element.addEventListener('gesturechange', gesture)
+    element.addEventListener('gestureend', gesture)
     return () => {
       clearTimeout(holdTimer.current)
       window.removeEventListener('blur', reset)
+      window.removeEventListener('mpic-scroll-start', beginScroll)
       element.removeEventListener('wheel', wheel)
+      element.removeEventListener('mpic-swipe', threeFinger)
       element.removeEventListener('gesturestart', gesture)
       element.removeEventListener('gesturechange', gesture)
+      element.removeEventListener('gestureend', gesture)
     }
-  }, [enabled])
+  }, [swipe])
 
   return {
     stage, preview, setPreview, original, loadedOriginal, failedOriginal, detailFailed,

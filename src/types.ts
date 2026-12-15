@@ -39,6 +39,7 @@ export interface Settings {
   waterfall: boolean
   autoAdvance: boolean
   wheelNavigates: boolean
+  theme: 'system' | 'light' | 'dark'
   historyEnabled: boolean
 }
 
@@ -80,6 +81,7 @@ interface Actions {
 }
 
 export interface ViewerProps extends Actions {
+  openSettings: () => void
   showRaw: boolean
   toggleRaw: () => void
   go: (index: number) => void

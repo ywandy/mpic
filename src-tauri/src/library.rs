@@ -15,6 +15,15 @@ const STORE: &str = "library.json";
 const PENDING: &str = "mpic-0.4:";
 const HISTORY_LIMIT: usize = 100;
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
@@ -27,6 +36,7 @@ struct Settings {
     waterfall: bool,
     auto_advance: bool,
     wheel_navigates: bool,
+    theme: Theme,
     history_enabled: bool,
 }
 
@@ -41,6 +51,7 @@ impl Default for Settings {
             waterfall: false,
             auto_advance: false,
             wheel_navigates: false,
+            theme: Theme::default(),
             history_enabled: true,
         }
     }
@@ -362,6 +373,23 @@ mod tests {
         let path = dir.join(name);
         fs::write(&path, [42]).unwrap();
         entry(&path).unwrap()
+    }
+
+    #[test]
+    fn viewer_preferences_upgrade_and_persist() {
+        let dir = tempdir().unwrap();
+        let mut library = Library::load(dir.path()).unwrap();
+        library.update(json!({"wheelNavigates":true})).unwrap();
+        let mut settings = library.snapshot()["settings"].clone();
+        assert_eq!(settings["theme"], "dark");
+        for theme in ["light", "system", "dark"] {
+            settings["theme"] = json!(theme);
+            library.update(settings.clone()).unwrap();
+            let saved = Library::load(dir.path()).unwrap().snapshot();
+            assert_eq!(saved["settings"]["theme"], theme);
+            assert_eq!(saved["settings"]["wheelNavigates"], true);
+        }
+        assert!(library.update(json!({"theme":"unknown"})).is_err());
     }
 
     #[test]
