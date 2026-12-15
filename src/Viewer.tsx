@@ -1,0 +1,358 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import {
+  Check, ChevronLeft, ChevronRight, CircleEllipsis, CircleX, Copy, FolderOpen, Heart,
+  Info, LayoutGrid, Play, Scan, Share, Star, TriangleAlert, X, ZoomIn, ZoomOut,
+} from 'lucide-react'
+import { getInfo, mediaURL, reveal, startDrag } from './bridge'
+import type { FileEntry, MediaInfo, MediaItem, ViewerProps } from './types'
+import { usePhoto } from './usePhoto'
+import './viewer.css'
+
+function identity(file: FileEntry) {
+  return `${file.path}:${file.key}:${file.version}`
+}
+
+function pixels(image: HTMLImageElement) {
+  return { width: image.naturalWidth, height: image.naturalHeight }
+}
+
+function Stars({ item, rate }: { item: MediaItem; rate: ViewerProps['rate'] }) {
+  return <div className="vw-stars" role="group" aria-label="评分">
+    {[1, 2, 3, 4, 5].map(score => <button key={score} title={`${score} 星`} aria-pressed={item.stars === score}
+      onClick={() => rate(item.stars === score ? 0 : score)}>
+      <Star size={15} fill={score <= item.stars ? 'currentColor' : 'none'} />
+    </button>)}
+  </div>
+}
+
+function Inspector({ file, props, close }: { file: FileEntry; props: ViewerProps; close: () => void }) {
+  const [info, setInfo] = useState<MediaInfo | null>()
+  const item = props.items[props.index]
+  useEffect(() => {
+    let active = true
+    getInfo(file).then((result: MediaInfo) => { if (active) setInfo(result) }, () => { if (active) setInfo(null) })
+    return () => { active = false }
+  }, [file.path, file.version, file.key])
+
+  const exif = [
+    ['相机', info?.camera], ['镜头', info?.lens], ['时间', info?.taken], ['光圈', info?.aperture],
+    ['快门', info?.shutter], ['ISO', info?.iso], ['焦距', info?.focalLength],
+  ].filter(([, value]) => value)
+  const seconds = Math.round(info?.duration ?? 0)
+  const bytes = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+  return <aside className="vw-inspector" aria-label="文件信息">
+    <div className="vw-line"><strong>文件信息</strong><button title="关闭信息栏" onClick={close}><X size={15} /></button></div>
+    <div className="vw-name">{props.clipboard ? '剪贴板' : file.name}</div>
+    {item.raw && <div className="vw-pair" role="group" aria-label="查看原件">
+      {['JPG', 'RAW'].map(member => <button key={member} aria-pressed={member === (file.isRaw ? 'RAW' : 'JPG')}
+        onClick={() => { if ((member === 'RAW') !== file.isRaw) props.toggleRaw() }}>{member}</button>)}
+    </div>}
+    {!props.clipboard && <div className="vw-line">
+      <Stars item={item} rate={props.rate} />
+      {item.mark === 'favorite' ? '已收藏' : item.mark === 'rejected' ? '已淘汰' : ''}
+    </div>}
+    <dl>
+      <dt>格式</dt><dd>{file.name.split('.').pop()?.toUpperCase()}</dd>
+      {info?.width && info.height ? <><dt>尺寸</dt><dd>{info.width} × {info.height}</dd></> : null}
+      <dt>大小</dt><dd>{file.bytes >= 1048576 ? `${bytes.format(file.bytes / 1048576)} MB` : `${bytes.format(file.bytes / 1024)} KB`}</dd>
+      {seconds > 0 && <><dt>时长</dt><dd>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</dd></>}
+    </dl>
+    {file.kind === 'image' && <><hr /><strong>拍摄信息</strong></>}
+    {info === undefined ? <span>正在读取…</span> : info === null ? <span>无法读取媒体信息</span> :
+      file.kind === 'image' && (exif.length ? <dl>{exif.map(([name, value]) =>
+        <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl> : <span>没有可显示的 EXIF 信息</span>)}
+    <hr />
+    {props.clipboard ? <button className="vw-action" onClick={props.exportFiles}>另存副本…</button> :
+      <button className="vw-action" onClick={() => reveal(file)}><FolderOpen size={14} />在 Finder 中显示</button>}
+  </aside>
+}
+
+function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
+  const track = useRef<HTMLDivElement>(null)
+  const [range, setRange] = useState({ start: 0, end: 0 })
+  const pitch = 80
+  function measure() {
+    const element = track.current!
+    setRange({ start: Math.max(0, Math.floor(element.scrollLeft / pitch) - 3),
+      end: Math.ceil((element.scrollLeft + element.clientWidth) / pitch) + 3 })
+  }
+  useLayoutEffect(() => {
+    const element = track.current!
+    function center() {
+      element.scrollLeft = (index + 0.5) * pitch - element.clientWidth / 2
+      measure()
+    }
+    center()
+    const observer = new ResizeObserver(center)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [index, items.length])
+
+  return <nav className="vw-strip" aria-label="底片带">
+    <button title="上一项  ←" disabled={index === 0} onClick={() => go(index - 1)}><ChevronLeft /></button>
+    <div ref={track} className="vw-track" onScroll={measure} onWheel={event => {
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
+    }}>
+      <div style={{ width: items.length * pitch }}>
+        {items.slice(range.start, range.end).map((item, offset) => {
+          const position = range.start + offset
+          const label = [clipboard ? '剪贴板' : item.name, item.raw && 'RAW + JPG', item.kind === 'video' && '视频',
+            item.mark === 'favorite' && '已收藏', item.mark === 'rejected' && '已淘汰', item.stars > 0 && `${item.stars} 星`]
+            .filter(Boolean).join('，')
+          return <button key={identity(item)} className="vw-thumb" style={{ left: position * pitch + 5 }} aria-label={label}
+            title={label} aria-current={position === index} tabIndex={position === index ? 0 : -1}
+            onClick={() => go(position)} draggable={!clipboard} onDragStart={event => {
+              event.preventDefault()
+              if (!clipboard) startDrag([item])
+            }}>
+            <img alt="" src={mediaURL(item, 420)} draggable={false} onError={event => { event.currentTarget.hidden = true }} />
+            {item.raw && <small>RAW + JPG</small>}
+            {(item.mark !== 'none' || item.stars > 0 || item.kind === 'video') && <span>
+              {item.kind === 'video' && <Play size={10} fill="currentColor" />}
+              {item.mark === 'favorite' && <Heart size={11} fill="currentColor" />}
+              {item.mark === 'rejected' && <X size={12} />}
+              {item.stars > 0 && <><Star size={10} fill="var(--gold)" color="var(--gold)" />{item.stars}</>}
+            </span>}
+            {position === index && <Check size={12} />}
+          </button>
+        })}
+      </div>
+    </div>
+    <button title="下一项  →" disabled={index === items.length - 1} onClick={() => go(index + 1)}><ChevronRight /></button>
+  </nav>
+}
+
+function MenuActions({ props, file, rating }: { props: ViewerProps; file: FileEntry; rating: boolean }) {
+  const item = props.items[props.index]
+  const { settings, updateSettings, clipboard } = props
+  if (rating) return <>
+    <Stars item={item} rate={props.rate} />
+    <button onClick={() => props.rate(0)} disabled={!item.stars}>清除评分<kbd>0</kbd></button>
+    <hr />
+    <button onClick={() => props.mark('favorite')}><Heart size={14} />收藏<kbd>P</kbd></button>
+    <button onClick={() => props.mark('rejected')}><CircleX size={14} />淘汰<kbd>X</kbd></button>
+    <button onClick={() => props.mark('none')} disabled={item.mark === 'none'}>清除标记<kbd>U</kbd></button>
+    <button onClick={props.undo} disabled={!props.canUndo}>撤销上次标记<kbd>⌘Z</kbd></button>
+    <hr />
+    <button aria-pressed={settings.autoAdvance} onClick={() => updateSettings({ autoAdvance: !settings.autoAdvance })}>
+      标记后自动下一张{settings.autoAdvance && <Check size={14} />}
+    </button>
+  </>
+  return <>
+    {item.raw && <button onClick={props.toggleRaw}>查看 {file.isRaw ? 'JPG' : 'RAW'}</button>}
+    {props.canUnpair && <button onClick={props.togglePair}>{item.raw ? '分开显示原件' : '重新配对'}</button>}
+    {(item.raw || props.canUnpair) && <hr />}
+    <button onClick={() => props.copy(file.kind === 'image' ? 'image' : undefined)}><Copy size={14} />复制<kbd>⌘C</kbd></button>
+    {!clipboard && <>
+      <button onClick={() => props.copy('paths')}>复制文件路径<kbd>⇧⌘C</kbd></button>
+      {item.raw && <button onClick={() => props.copy('originals')}>复制全部原件</button>}
+      <button onClick={() => reveal(file)}>在 Finder 中显示</button>
+    </>}
+    <button onClick={props.exportFiles}><Share size={14} />{clipboard ? '另存副本…' : '导出副本…'}<kbd>⌘E</kbd></button>
+    <hr />
+    <button aria-pressed={settings.wheelNavigates} onClick={() => updateSettings({ wheelNavigates: !settings.wheelNavigates })}>
+      鼠标滚轮切图{settings.wheelNavigates && <Check size={14} />}
+    </button>
+  </>
+}
+
+function usePrefetch({ items, index }: ViewerProps, enabled: boolean) {
+  function neighbor(position: number) {
+    const item = items[position]
+    return item && mediaURL(item, item.kind === 'image' ? 2048 : 420)
+  }
+  const next = neighbor(index + 1)
+  const previous = neighbor(index - 1)
+  useEffect(() => {
+    if (!enabled) return
+    const images: HTMLImageElement[] = []
+    const timer = window.setTimeout(() => {
+      for (const url of [next, previous]) {
+        if (!url) continue
+        const image = new Image()
+        image.decoding = 'async'
+        image.fetchPriority = 'low'
+        image.src = url
+        images.push(image)
+      }
+    }, 130)
+    return () => {
+      clearTimeout(timer)
+      for (const image of images) image.removeAttribute('src')
+    }
+  }, [enabled, next, previous])
+}
+
+interface CurrentProps {
+  props: ViewerProps
+  file: FileEntry
+  immersive: boolean
+  setImmersive: (value: boolean) => void
+  inspecting: boolean
+  setInspecting: (value: boolean) => void
+  swipe: RefObject<{ time: number; distance: number; fired: boolean }>
+}
+
+function Current({ props, file, immersive, setImmersive, inspecting, setInspecting, swipe }: CurrentProps) {
+  const { items, index, clipboard } = props
+  const item = items[index]
+  const movie = file.kind === 'video'
+  const video = useRef<HTMLVideoElement>(null)
+  const toolbar = useRef<HTMLElement>(null)
+  const [failed, setFailed] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
+  const [menu, setMenu] = useState<'rating' | 'files' | null>(null)
+  const photo = usePhoto(!movie && !failed, props.settings.wheelNavigates, delta => {
+    if (items[index + delta]) props.go(index + delta)
+  }, swipe)
+  const ready = movie ? videoReady : Boolean(photo.preview)
+  usePrefetch(props, ready && !failed && photo.fitted && !photo.wantsDetail)
+  useEffect(() => {
+    const player = video.current
+    return () => player?.pause()
+  }, [])
+
+  function toggleInfo() {
+    setInspecting(immersive || !inspecting)
+    setImmersive(false)
+  }
+
+  function closeMenu() {
+    toolbar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus()
+    setMenu(null)
+  }
+
+  const keyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || document.querySelector('dialog[open]') ||
+        (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))) return
+    const key = event.key.toLowerCase()
+    let action: (() => void) | undefined
+    if (event.metaKey && key === 'i') action = toggleInfo
+    else if (!movie && event.metaKey && key === '0') action = photo.fit
+    else if (!movie && event.metaKey && key === '2') action = () => photo.actual()
+    else if (!movie && ['+', '=', '-', '−'].includes(key)) action = () => photo.scale(key === '+' || key === '=' ? 1.25 : 0.8)
+    else if (!event.metaKey && key === 'escape') action = menu ? closeMenu : immersive ? () => setImmersive(false) : props.back
+    else if (!event.metaKey && key === 'f') action = () => setImmersive(!immersive)
+    else if (!event.metaKey && !movie && key === 'z') action = () => photo.peek(true)
+    else if (!event.metaKey && movie && key === ' ') action = () => {
+      const player = video.current
+      if (player?.paused) void player.play().catch(error => {
+        if (error.name !== 'AbortError' && player.isConnected) props.error('无法播放视频')
+      })
+      else player?.pause()
+    }
+    if (!action) return
+    event.preventDefault()
+    if (event.repeat && !['+', '=', '-', '−'].includes(key)) return
+    if (key !== 'escape') setMenu(null)
+    action()
+  })
+  const keyUp = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key.toLowerCase() === 'z') photo.peek(false)
+  })
+  useEffect(() => {
+    function dismiss(event: Event) {
+      if (!(event.target instanceof Element && event.target.closest('.vw-popup'))) setMenu(null)
+    }
+    document.addEventListener('keydown', keyDown)
+    document.addEventListener('keyup', keyUp)
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('keydown', keyDown)
+      document.removeEventListener('keyup', keyUp)
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [])
+
+  function popup(kind: 'rating' | 'files', title: string, icon: ReactNode) {
+    return <div className="vw-popup">
+      <button title={title} aria-expanded={menu === kind} onClick={() => setMenu(menu === kind ? null : kind)}>{icon}</button>
+      {menu === kind && <div className="vw-menu" role="group" aria-label={title} onClick={closeMenu}>
+        <MenuActions rating={kind === 'rating'} props={props} file={file} />
+      </div>}
+    </div>
+  }
+
+  const favorite = item.mark === 'favorite'
+  const name = clipboard ? '剪贴板' : file.name
+  return <div className="vw-main">
+    <header ref={toolbar} className="vw-tools" data-tauri-drag-region>
+      <button className="vw-back" title="返回图库" onClick={props.back}><LayoutGrid size={15} />图库</button>
+      <div className="vw-title" data-tauri-drag-region aria-live="polite">
+        <strong title={name}><span>{name.slice(0, -10)}</span>{name.slice(-10)}</strong>
+        <span>{props.subset && '仅已选　'}{index + 1} / {items.length}</span>
+      </div>
+      {!movie && <>
+        <button title="缩小  −" disabled={!ready || !photo.canReduce} onClick={() => photo.scale(0.8)}><ZoomOut /></button>
+        <button className="vw-scale" title="适合窗口  ⌘0" onClick={photo.fit}>
+          {photo.fitted || photo.native ? '适合' : `${photo.zoom.toFixed(1)}×`}
+        </button>
+        <button title="放大  +" disabled={!ready || !photo.canEnlarge} onClick={() => photo.scale(1.25)}><ZoomIn /></button>
+        <button className="vw-scale" title="原始像素  ⌘2" disabled={!ready || photo.detailFailed} aria-pressed={photo.native}
+          onClick={() => photo.actual()}>100%</button>
+        <i />
+      </>}
+      <button title="文件信息  ⌘I" aria-pressed={inspecting && !immersive} onClick={toggleInfo}><Info /></button>
+      <button title={immersive ? '退出沉浸  Esc' : '沉浸  F'} aria-pressed={immersive} onClick={() => setImmersive(!immersive)}><Scan /></button>
+      <i />
+      {!clipboard && <>
+        <button title={favorite ? '取消收藏  U' : '收藏  P'} aria-pressed={favorite}
+          onClick={() => props.mark(favorite ? 'none' : 'favorite')}><Heart fill={favorite ? 'currentColor' : 'none'} /></button>
+        {popup('rating', '评分与标记', <>
+          {item.mark === 'rejected' ? <CircleX /> : <Star fill={item.stars ? 'var(--gold)' : 'none'} color={item.stars ? 'var(--gold)' : undefined} />}
+          {item.stars > 0 && item.stars}
+        </>)}
+      </>}
+      {popup('files', '文件操作', <CircleEllipsis />)}
+    </header>
+    <div ref={photo.stage} className="vw-stage" data-pan={!photo.fitted} {...(!movie && !failed ? photo.pointerEvents : {})}>
+      {failed ? <div className="vw-failure" role="alert">
+        <TriangleAlert /><strong>{movie ? '无法播放视频' : '无法显示图片'}</strong>
+        <span>请检查文件是否可用，以及系统是否支持此格式。</span>
+        {item.raw && <button className="vw-action" onClick={props.toggleRaw}>查看 {file.isRaw ? 'JPG' : 'RAW'}</button>}
+        {!clipboard && <button className="vw-action" onClick={() => reveal(file)}>在 Finder 中显示</button>}
+      </div> : movie ? <video controls playsInline preload="metadata" ref={video} src={mediaURL(file, 0)}
+        aria-label={name} onLoadedMetadata={() => setVideoReady(true)} onError={() => setFailed(true)} /> : <>
+        <img src={mediaURL(file, 2048)} alt={name} draggable={false} style={photo.frame} hidden={!photo.preview || Boolean(photo.original)}
+          onLoad={event => photo.setPreview(pixels(event.currentTarget))} onError={() => setFailed(true)} />
+        {(photo.wantsDetail || photo.original) && <img src={mediaURL(file, 0)} alt={name} style={photo.frame}
+          draggable={false} data-native={photo.native} hidden={!photo.original}
+          onLoad={event => photo.loadedOriginal(pixels(event.currentTarget))} onError={photo.failedOriginal} />}
+        {photo.detailFailed && <span className="vw-note" role="status">原始像素解码失败，已使用预览</span>}
+        {photo.wantsDetail && !photo.original && <span className="vw-note vw-loading" role="status">正在载入原图…</span>}
+      </>}
+      {!failed && !ready && <span className="vw-loading" role="status">正在载入…</span>}
+    </div>
+    {!immersive && inspecting && <Inspector props={props} file={file} close={() => setInspecting(false)} />}
+  </div>
+}
+
+export function Viewer(props: ViewerProps) {
+  const [immersive, setImmersive] = useState(false)
+  const [inspecting, setInspecting] = useState(false)
+  const [idle, setIdle] = useState(false)
+  const hideTimer = useRef<number | undefined>(undefined)
+  const swipe = useRef({ time: 0, distance: 0, fired: false })
+  const item = props.items[props.index]
+  function revealTools(keep = false) {
+    clearTimeout(hideTimer.current)
+    setIdle(false)
+    if (immersive && !keep) hideTimer.current = window.setTimeout(() => setIdle(true), 2000)
+  }
+  useEffect(() => {
+    revealTools()
+    return () => clearTimeout(hideTimer.current)
+  }, [immersive])
+  if (!item) return null
+  const file = props.showRaw && item.raw ? item.raw : item
+  return <div className="vw-root" data-immersive={immersive} data-idle={immersive && idle} onPointerMove={event => {
+    if (immersive) revealTools(file.kind === 'video' && event.clientY > event.currentTarget.getBoundingClientRect().bottom - 100)
+  }} onPointerLeave={() => { if (immersive) revealTools() }}>
+    <Current key={identity(file)} file={file} props={props} swipe={swipe} immersive={immersive}
+      setImmersive={setImmersive} inspecting={inspecting} setInspecting={setInspecting} />
+    {!immersive && <Filmstrip {...props} />}
+  </div>
+}

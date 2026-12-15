@@ -1,0 +1,36 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "mpic",
+  "version": "0.5.0",
+  "identifier": "com.ywandy.mpic",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../.build/web"
+  },
+  "app": {
+    "windows": [{
+      "label": "main", "title": "mpic", "width": 1120, "height": 740,
+      "minWidth": 800, "minHeight": 520, "center": true,
+      "backgroundColor": "#151719", "theme": "Dark"
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self'; img-src 'self' media: http://media.localhost https://media.localhost blob: data:; media-src 'self' media: http://media.localhost https://media.localhost blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'",
+      "capabilities": [{
+        "identifier": "main-window", "windows": ["main"],
+        "permissions": ["core:event:default", "core:window:allow-start-dragging", "core:window:allow-toggle-maximize", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen"]
+      }]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "category": "Photography",
+    "fileAssociations": [
+      {"ext":["jpg","jpeg","jpe","png","gif","tif","tiff","bmp","dib","webp","heic","heif","hif","avif","dng","arw","cr2","cr3","nef","raf","rw2"],"name":"图片","role":"Viewer","rank":"Alternate"},
+      {"ext":["mp4","mpg4","mov","qt","m4v"],"name":"视频","role":"Viewer","rank":"Alternate"}
+    ],
+    "macOS": {"minimumSystemVersion":"14.0", "infoPlist":"Info.plist"}
+  }
+}

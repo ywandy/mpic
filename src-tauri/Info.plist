@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>图片</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.jpeg</string><string>public.png</string>
+                <string>com.compuserve.gif</string><string>public.tiff</string>
+                <string>com.microsoft.bmp</string><string>org.webmproject.webp</string>
+                <string>public.heic</string><string>public.heif</string>
+                <string>public.avif</string><string>com.adobe.raw-image</string>
+                <string>com.sony.arw-raw-image</string><string>com.canon.cr2-raw-image</string>
+                <string>com.canon.cr3-raw-image</string><string>com.nikon.raw-image</string>
+                <string>com.fuji.raw-image</string><string>com.panasonic.rw2-raw-image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>视频</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.mpeg-4</string><string>com.apple.quicktime-movie</string>
+                <string>com.apple.m4v-video</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

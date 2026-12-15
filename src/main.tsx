@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState, useReducer } from 'react'
+import { createRoot } from 'react-dom/client'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { FolderPlus, Images, Settings as Cog, X } from 'lucide-react'
+import { Gallery } from './Gallery'
+import { Viewer } from './Viewer'
+import { ExportDialog } from './ExportDialog'
+import type { FileEntry, MediaItem, Settings } from './types'
+import { Session } from './session'
+import * as api from './bridge'
+import './style.css'
+
+const formats = ['jpg','png','gif','tiff','bmp','webp','heic','heif','avif','dng','arw','cr2','cr3','nef','raf','rw2','mp4','mov','m4v']
+
+function Preferences({ session, close }: { session: Session; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [format, choose] = useState('jpg')
+  const [message, report] = useState('')
+  const [pending, wait] = useState(false)
+  useEffect(() => { ref.current?.showModal() }, [])
+  const option = (name: keyof Pick<Settings, 'wheelNavigates' | 'autoAdvance' | 'historyEnabled'>, label: string) =>
+    <label className="setting"><input type="checkbox" checked={session.settings[name]} onChange={event => session.updateSettings({ [name]: event.target.checked })} />{label}</label>
+  async function apply() {
+    wait(true)
+    try { await api.setDefault(format); report(`已将 mpic 设为 ${format.toUpperCase()} 的默认应用。`) }
+    catch (error) { report(String(error)) }
+    finally { wait(false) }
+  }
+  return <dialog ref={ref} className="preferences" aria-label="设置" onCancel={close}>
+    <header><h2>浏览设置</h2><button aria-label="关闭设置" onClick={close}><X size={17}/></button></header>
+    {option('wheelNavigates', '鼠标滚轮切图，关闭时缩放')}
+    {option('autoAdvance', '收藏或淘汰后自动切到下一张')}
+    {option('historyEnabled', '记录图库最近浏览的 100 项')}
+    <hr />
+    <h2>默认打开方式</h2>
+    <p>选择要用 mpic 打开的文件格式，按系统提示确认。</p>
+    <footer><select aria-label="文件格式" value={format} disabled={pending} onChange={event => {choose(event.target.value); report('')}}>
+      {formats.map(suffix => <option key={suffix} value={suffix}>{suffix.toUpperCase()}</option>)}
+    </select><button className="mp-primary" disabled={pending} onClick={apply}>{pending ? '等待确认…' : '设为默认应用'}</button></footer>
+    {message && <p role="status">{message}</p>}
+  </dialog>
+}
+
+function Welcome({ session, settings }: { session: Session; settings: () => void }) {
+  return <main className="welcome" data-tauri-drag-region="">
+    <button className="gear" aria-label="设置与默认打开方式" title="设置与默认打开方式  ⌘," onClick={settings}><Cog size={18}/></button>
+    <img alt="" src={new URL('../src-tauri/icons/icon.png', import.meta.url).href} draggable="false" />
+    <h1>mpic</h1><p>将图片、视频或文件夹拖到这里</p>
+    <div><button className="mp-primary" onClick={session.chooseFiles} title="打开文件  ⌘O"><Images size={16}/>打开文件</button>
+      <button onClick={() => session.addFolder()} title="添加文件夹  ⇧⌘O"><FolderPlus size={17}/>添加文件夹</button></div>
+  </main>
+}
+
+function App() {
+  const [, redraw] = useReducer((value: number) => value + 1, 0)
+  const [session, setSession] = useState<Session>()
+  const [message, report] = useState('')
+  const [showSettings, settings] = useState(false)
+  const [exporting, setExport] = useState<MediaItem[]>()
+  const [dropping, setDropping] = useState(false)
+  useEffect(() => {
+    const listeners: UnlistenFn[] = []
+    let active = true
+    const fail = (problem: unknown) => report(String(problem))
+    const listener = (event: Event) => fail((event as CustomEvent).detail)
+    window.addEventListener('mpic-error', listener)
+    async function startup() {
+      const library = await api.loadLibrary()
+      if (!active) return
+      const browser = new Session(library, redraw, fail)
+      setSession(browser)
+      if (library.warning) report(library.warning)
+      listeners.push(await listen<{ticket:number;files:FileEntry[]}>('scan-first', event => browser.firstBatch(event.payload.ticket, event.payload.files)))
+      listeners.push(await listen('open-files', () => { setDropping(false); void api.pendingFiles().then(browser.accept).catch(fail) }))
+      listeners.push(await getCurrentWindow().onDragDropEvent(event => setDropping(['enter','over'].includes(event.payload.type))))
+      listeners.push(await listen<string>('menu-action', event => window.dispatchEvent(new CustomEvent('mpic-menu', {detail:event.payload}))))
+      const opened = await api.pendingFiles()
+      if (opened) browser.accept(opened)
+      else if (!browser.hasSource) browser.restore()
+    }
+    void startup().catch(fail)
+    return () => { active = false; listeners.forEach(unlisten => unlisten()); window.removeEventListener('mpic-error', listener) }
+  }, [])
+
+  useEffect(() => {
+    if (!session) return
+    const execute = (command: string) => {
+      if (document.querySelector('dialog[open]')) return
+      const editing = document.activeElement?.matches('input, textarea, [contenteditable=true]')
+      if (editing && ['copy','paste','select-all','undo'].includes(command)) {
+        document.execCommand(command === 'select-all' ? 'selectAll' : command)
+        return
+      }
+      switch (command) {
+        case 'settings': settings(true); break
+        case 'open': session.chooseFiles(); break
+        case 'add': session.addFolder(); break
+        case 'refresh': session.refresh(); break
+        case 'export': if (session.actionItems.length) setExport(session.actionItems); break
+        case 'copy': session.copy(); break
+        case 'paths': session.copy('paths'); break
+        case 'paste': session.paste(); break
+        case 'undo': session.undo(); break
+        case 'select-all': if (!session.viewing) session.selectAll(); break
+        case 'gallery': if (session.viewing) session.back(); break
+        case 'search': {
+          if (session.viewing) session.back()
+          requestAnimationFrame(() => { session.focusSearch++; redraw() })
+          break
+        }
+        case 'info': case 'fit': case 'actual': case 'immersive': {
+          if (!session.viewing) session.open()
+          const key = { info:'i', fit:'0', actual:'2', immersive:'f' }[command]
+          requestAnimationFrame(() => document.dispatchEvent(new KeyboardEvent('keydown', {key, metaKey:command !== 'immersive'})))
+        }
+      }
+    }
+    const menu = (event: Event) => execute((event as CustomEvent<string>).detail)
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || document.querySelector('dialog[open]')) return
+      const key = event.key.toLowerCase()
+      const editing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable=true]')
+      if (editing) return
+      if (event.metaKey || event.ctrlKey) {
+        if (event.metaKey && event.ctrlKey && key === 'f') {
+          const frame = getCurrentWindow()
+          void frame.isFullscreen().then(value => frame.setFullscreen(!value)).catch(api.notifyError)
+          event.preventDefault()
+          return
+        }
+        const command = ({ o:event.shiftKey?'add':'open', ',':'settings', r:'refresh', e:'export', c:event.shiftKey?'paths':'copy', v:'paste', z:'undo', '1':'gallery', f:'search' } as Record<string,string>)[key]
+        if (!command || (!session.viewing && key === 'f')) return
+        event.preventDefault()
+        if (!event.repeat) execute(command)
+        return
+      }
+      if (session.viewing && key.startsWith('arrow')) {
+        event.preventDefault()
+        session.go(session.index + (key === 'arrowright' || key === 'arrowdown' ? 1 : -1))
+        return
+      }
+      if (event.repeat || session.clipboard) return
+      if (key === 'p') session.mark('favorite')
+      else if (key === 'x') session.mark('rejected')
+      else if (key === 'u') session.mark('none')
+      else if (/^[0-5]$/.test(key)) session.rate(Number(key))
+      else if (key === 'escape') report('')
+      else return
+      event.preventDefault()
+    }
+    window.addEventListener('mpic-menu', menu)
+    window.addEventListener('keydown', keyDown)
+    return () => { window.removeEventListener('mpic-menu', menu); window.removeEventListener('keydown', keyDown) }
+  }, [session])
+
+  if (!session) return <div className="starting">{message || '正在打开图库…'}</div>
+  const common = {
+    items: session.items, index: session.index, settings: session.settings, canUndo: session.library.canUndo,
+    updateSettings: session.updateSettings, mark: session.mark, rate: session.rate, undo: session.undo, copy: session.copy,
+    togglePair: session.togglePair, canUnpair: session.canUnpair, error: report,
+    exportFiles: () => { if (session.actionItems.length) setExport(session.actionItems) },
+  }
+  const openSettings = () => settings(true)
+  return <>
+    {session.viewing && session.current ? <Viewer {...common} showRaw={session.showRaw} toggleRaw={session.toggleRaw}
+      go={session.go} back={session.back} clipboard={session.clipboard} subset={Boolean(session.subset)} />
+    : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
+      selected={session.selected} select={session.select} selectAll={session.selectAll} clear={session.clear} open={session.open}
+      browse={session.browse} browseQuick={session.browseQuick} addFolder={session.addFolder} removeFolder={session.removeFolder}
+      chooseFiles={session.chooseFiles} openSettings={openSettings} forgetRecent={session.forgetRecent}
+      refresh={session.refresh} cancelScan={session.cancelScan} scanning={session.scanning} scanError={session.scanError}
+      completed={session.completed} recursive={session.recursive} setRecursive={session.setRecursive}
+      query={session.query} updateQuery={session.updateQuery} resetQuery={session.resetQuery} details={session.details}
+      loadDetails={() => session.loadDetails()} loadingDetails={session.loadingDetails} focusSearch={session.focusSearch} />
+    : <Welcome session={session} settings={openSettings} />}
+    {showSettings && <Preferences session={session} close={() => settings(false)} />}
+    {exporting && <ExportDialog items={exporting} onClose={() => setExport(undefined)} />}
+    {message && <aside className="mp-message" role="alert">{message}<button aria-label="关闭提示" onClick={() => report('')}><X size={16}/></button></aside>}
+    {dropping && <div className="drop-frame" />}
+  </>
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
