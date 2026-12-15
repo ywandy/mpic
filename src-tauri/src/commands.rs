@@ -289,6 +289,7 @@ pub async fn scan(
         if state.generation.load(Ordering::Relaxed) != ticket {
             return Err("扫描已停止".into());
         }
+        state.access.allow_children(&root, &result.directories);
         state.access.allow_files(&result.files);
         Ok(result)
     })
@@ -305,9 +306,7 @@ pub fn cancel_scan(state: State<'_, Session>, ticket: u64) {
 pub async fn children(state: State<'_, Session>, path: PathBuf) -> Result<Vec<String>, String> {
     let root = state.access.directory(&path)?;
     let folders = catalog::children(&root)?;
-    for child in &folders {
-        state.access.allow_dir(Path::new(child));
-    }
+    state.access.allow_children(&root, &folders);
     Ok(folders)
 }
 

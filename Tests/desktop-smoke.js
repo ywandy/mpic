@@ -26,14 +26,29 @@
   const current = name => get('.vw-title')?.textContent.includes(name) && get('.vw-stage img')?.naturalWidth
   const theme = () => document.documentElement.dataset.theme
   const dock = () => get('.vw-dock').getBoundingClientRect()
+  const mediaTiles = () => document.querySelectorAll('.mg-tile:not(.mg-folder)')
+  const doubleClick = element => element.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))
   try {
     await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
     await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
     if (navigator.platform.startsWith('Mac')) {
       await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event:'smoke-folder-drop', payload:null})
       await wait('drop folder into viewer', () => get('.mg-branch[data-active=true]')?.textContent.includes('media') &&
-        !get('.mg-pin') && !get('.drop-frame') && document.querySelectorAll('.mg-tile').length === 4)
-      get('.mg-tile').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))
+        !get('.mg-pin') && !get('.drop-frame') && mediaTiles().length === 4)
+      await wait('subfolder before media', () => get('.mg-tile')?.classList.contains('mg-folder') && get('.mg-folder').textContent === '旅行')
+      get('.mg-folder').click()
+      await wait('select folder without opening', () => get('.mg-folder[aria-selected=true]') && mediaTiles().length === 4 && !get('.mg-rating'))
+      doubleClick(get('.mg-folder'))
+      await wait('directory with only subfolders', () => get('.mg-title')?.textContent === '旅行' && get('.mg-folder')?.textContent === '海边' && !get('.mg-empty'))
+      key('ArrowRight')
+      await wait('keyboard folder selection', () => get('.mg-folder[aria-selected=true]'))
+      key('Enter')
+      await wait('enter nested folder', () => get('.mg-title')?.textContent === '海边' && mediaTiles()[0]?.title === '日落.jpg')
+      get('[aria-label="返回上一级"]').click()
+      await wait('parent folder', () => get('.mg-title')?.textContent === '旅行' && get('.mg-folder'))
+      get('[aria-label="返回上一级"]').click()
+      await wait('back to root', () => mediaTiles().length === 4 && !get('[aria-label="返回上一级"]'))
+      doubleClick(mediaTiles()[0])
       await wait('open dropped folder image', () => current('01 灰阶'))
     }
     await wait('floating controls', () => dock().bottom < get('.vw-strip').getBoundingClientRect().top && theme() === 'dark')
@@ -115,10 +130,10 @@
     video.currentTime = 2
     await wait('video seek', () => video.currentTime >= 2 && !video.seeking)
     key('Escape')
-    await wait('grid', () => document.querySelectorAll('.mg-tile').length === 4)
+    await wait('grid', () => mediaTiles().length === 4)
     await wait('light gallery', () => getComputedStyle(get('.mpic-gallery')).colorScheme === 'light')
     await wait('thumbnails', () => [...document.querySelectorAll('.mg-image img')].filter(image => image.naturalWidth > 0).length === 4)
-    const tile = get('.mg-tile')
+    const tile = mediaTiles()[0]
     tile.click()
     await pause(100)
     key('p')

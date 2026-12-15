@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode, RefObject } from 'react'
-import { Check, Heart, ImageOff, Play, Star, X } from 'lucide-react'
+import { Check, Folder, Heart, ImageOff, Play, Star, X } from 'lucide-react'
 import { mediaURL, startDrag } from './bridge'
+import { folderName } from './GallerySidebar'
 import type { GalleryProps, MediaItem } from './types'
 
 const gap = 14
@@ -106,11 +107,21 @@ interface GridProps {
   gallery: GalleryProps
   search: RefObject<HTMLInputElement | null>
   context: (event: MouseEvent, file: MediaItem) => void
+  folderMenu: (event: MouseEvent, path: string) => void
   children: ReactNode
 }
 
-export function GalleryGrid({ gallery, search, context, children }: GridProps) {
-  const { items, index, selected, settings, details, select } = gallery
+export function GalleryGrid({ gallery, search, context, folderMenu, children }: GridProps) {
+  const { items, index, selected, settings, details, select, directories } = gallery
+  const [folder, setFolder] = useState<string>()
+  const folderCount = directories.length
+  const count = folderCount + items.length
+  const folderIndex = folder && !selected.size ? directories.indexOf(folder) : -1
+  const mediaCursor = selected.size || index ? folderCount + index : 0
+  const cursor = folderIndex >= 0 ? folderIndex : mediaCursor
+  useEffect(() => {
+    if (folderIndex === -1) setFolder(undefined)
+  }, [folderIndex])
   const viewport = useRef<HTMLDivElement>(null)
   const id = useId()
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -126,11 +137,12 @@ export function GalleryGrid({ gallery, search, context, children }: GridProps) {
 
   const flow = settings.waterfall ? items : null
   const info = flow ? details : null
-  const layout = useMemo(() => layoutTiles(items.length, size.width, settings.gridWidth, flow && info ? position => {
-    const metadata = info[flow[position].path]
+  const layout = useMemo(() => layoutTiles(count, size.width, settings.gridWidth, flow && info ? position => {
+    if (position < folderCount) return 1.5
+    const metadata = info[flow[position - folderCount].path]
     return metadata?.width && metadata.height ? metadata.width / metadata.height : 1.5
-  } : undefined), [items.length, flow, info, size.width, settings.gridWidth])
-  const current = layout.tiles[index]
+  } : undefined), [count, folderCount, flow, info, size.width, settings.gridWidth])
+  const current = layout.tiles[cursor]
   useLayoutEffect(() => {
     const element = viewport.current!
     if (!current || !size.height) return
@@ -140,7 +152,19 @@ export function GalleryGrid({ gallery, search, context, children }: GridProps) {
       element.scrollTop = start < element.scrollTop ? start : Math.min(start, end)
       setScroll(element.scrollTop)
     }
-  }, [index, items[index]?.path, current?.top, current?.height, size.height])
+  }, [cursor, current?.top, current?.height, size.height])
+
+  function selectTile(position: number, extend = false, toggle = false) {
+    viewport.current?.focus({ preventScroll: true })
+    setFolder(directories[position])
+    if (position < folderCount) gallery.clear()
+    else select(position - folderCount, extend, toggle)
+  }
+
+  function clearSelection() {
+    setFolder(undefined)
+    gallery.clear()
+  }
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
     const root = viewport.current?.closest('.mpic-gallery')
@@ -154,15 +178,17 @@ export function GalleryGrid({ gallery, search, context, children }: GridProps) {
     if (event.metaKey || event.ctrlKey) {
       if (event.shiftKey) return
       if (key.toLowerCase() === 'f') search.current?.select()
-      else if (key.toLowerCase() === 'a') gallery.selectAll()
+      else if (key.toLowerCase() === 'a') { setFolder(undefined); gallery.selectAll() }
       else return
-    } else if (key === 'Escape') gallery.clear()
-    else if (items.length && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(key)) {
-      const next = selected.size ? adjacent(layout.tiles, index, key) : 0
-      viewport.current?.focus({ preventScroll: true })
-      select(next, event.shiftKey, false)
-    } else if ((key === 'Enter' || key === ' ') && selected.size && !target.closest('button,a')) {
-      if (!event.repeat) gallery.open()
+    } else if (key === 'Escape') clearSelection()
+    else if (count && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(key)) {
+      const next = selected.size || folderIndex >= 0 ? adjacent(layout.tiles, cursor, key) : 0
+      selectTile(next, event.shiftKey)
+    } else if ((key === 'Enter' || key === ' ') && (selected.size || folderIndex >= 0) && !target.closest('button,a')) {
+      if (!event.repeat) {
+        if (folderIndex >= 0) gallery.browse(directories[folderIndex])
+        else gallery.open()
+      }
     } else return
     event.preventDefault()
   })
@@ -173,35 +199,50 @@ export function GalleryGrid({ gallery, search, context, children }: GridProps) {
 
   const visible = size.width ? visibleTiles(layout.lanes, scroll, size.height) : []
   return <div ref={viewport} className="mg-viewport" tabIndex={0} role="listbox" aria-label="图库"
-    aria-multiselectable="true" aria-activedescendant={visible.some(tile => tile.index === index) ? `${id}-${index}` : undefined}
+    aria-multiselectable="true" aria-activedescendant={visible.some(tile => tile.index === cursor) ? `${id}-${cursor}` : undefined}
     onScroll={event => setScroll(event.currentTarget.scrollTop)}
     onClick={event => {
       if (event.target === event.currentTarget || (event.target as Element).classList.contains('mg-content')) {
         viewport.current?.focus({ preventScroll: true })
-        gallery.clear()
+        clearSelection()
       }
     }}>
-    {items.length === 0 ? children : <div className="mg-content" style={{ height: layout.height }}>
+    {count === 0 ? children : <div className="mg-content" style={{ height: layout.height }}>
       {visible.map(tile => {
-        const file = items[tile.index]
+        const attributes = {
+          id: `${id}-${tile.index}`, role: 'option', 'aria-current': tile.index === cursor,
+          'aria-posinset': tile.index + 1, 'aria-setsize': count,
+          style: { left: tile.left, top: tile.top, width: layout.width, height: tile.height + caption },
+        }
+        const directory = directories[tile.index]
+        if (directory) {
+          const name = folderName(directory)
+          return <div {...attributes} key={directory} className="mg-tile mg-folder" title={name}
+            aria-label={`文件夹 ${name}`} aria-selected={folderIndex === tile.index}
+            onClick={event => { if (event.detail < 2) selectTile(tile.index) }}
+            onDoubleClick={() => gallery.browse(directory)}
+            onContextMenu={event => { selectTile(tile.index); folderMenu(event, directory) }}>
+            <div className="mg-image"><Folder aria-hidden="true" /></div>
+            <div className="mg-caption"><span className="mg-ellipsis">{name}</span></div>
+          </div>
+        }
+        const fileIndex = tile.index - folderCount
+        const file = items[fileIndex]
         const active = selected.has(file.path)
         const label = [file.name, file.raw && `配对 RAW ${file.raw.name}`, file.stars && `${file.stars} 星`,
           file.mark === 'favorite' && '收藏', file.mark === 'rejected' && '淘汰'].filter(Boolean).join('，')
-        return <div key={`${file.path}:${file.version}`} id={`${id}-${tile.index}`} role="option"
-          className="mg-tile" aria-current={tile.index === index} aria-label={label} aria-selected={active} aria-posinset={tile.index + 1}
-          aria-setsize={items.length} title={file.name} style={{ left: tile.left, top: tile.top, width: layout.width,
-            height: tile.height + caption }} draggable
+        return <div {...attributes} key={`${file.path}:${file.version}`} className="mg-tile"
+          aria-label={label} aria-selected={active} title={file.name} draggable
           onClick={event => {
-            viewport.current?.focus({ preventScroll: true })
             const toggle = !!(event.target as Element).closest('[data-toggle]')
-            if (event.detail < 2) select(tile.index, event.shiftKey, toggle || event.metaKey || event.ctrlKey)
+            if (event.detail < 2) selectTile(tile.index, event.shiftKey, toggle || event.metaKey || event.ctrlKey)
           }}
           onDoubleClick={event => {
-            if (!(event.target as Element).closest('[data-toggle]')) gallery.open(tile.index)
+            if (!(event.target as Element).closest('[data-toggle]')) gallery.open(fileIndex)
           }}
           onContextMenu={event => {
             event.preventDefault()
-            if (!active) select(tile.index, false, false)
+            if (!active) selectTile(tile.index)
             context(event, file)
           }}
           onDragStart={event => {

@@ -93,6 +93,8 @@ export interface ViewerProps extends Actions {
 export interface GalleryProps extends Actions {
   title: string
   folder: string | null
+  directories: string[]
+  temporaryRoot: string | null
   quick: Quick | null
   selected: Set<string>
   select: (index: number, extend: boolean, toggle: boolean) => void

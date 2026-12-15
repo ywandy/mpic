@@ -90,7 +90,7 @@ function Commands({ menu, gallery, close }: MenuProps) {
       : <button onClick={() => gallery.addFolder(path)}>固定到图库</button>}
   </>
   if (kind === 'location' && folder) return <>
-    {ancestors(folder, settings.folders).map(parent => <button key={parent} title={parent}
+    {ancestors(folder, settings.folders, gallery.temporaryRoot).map(parent => <button key={parent} title={parent}
       onClick={() => gallery.browse(parent)}><Folder size={15} /><span className="mg-ellipsis">{folderName(parent)}</span></button>)}
     <hr />
     <div className="mg-path">{folder}</div>

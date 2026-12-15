@@ -1,11 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { ArrowUpDown, ChevronDown, CircleAlert, CircleX, Columns3, FolderX, Grid2X2, Heart,
+import { ArrowUp, ArrowUpDown, ChevronDown, CircleAlert, CircleX, Columns3, FolderX, Grid2X2, Heart,
   Images, ListFilter, LoaderCircle, Minus, PanelLeft, Plus, RefreshCw, Search, Share, SquareArrowOutUpRight, Star } from 'lucide-react'
 import type { GalleryProps } from './types'
 import { GalleryGrid } from './GalleryGrid'
 import { GalleryMenu, type Menu } from './GalleryMenu'
-import { GallerySidebar } from './GallerySidebar'
+import { ancestors, folderName, GallerySidebar } from './GallerySidebar'
 import './gallery.css'
 
 const kinds = [['all', '全部'], ['image', '图片'], ['raw', 'RAW'], ['video', '视频']] as const
@@ -44,7 +44,7 @@ function Footer({ gallery, rating }: { gallery: GalleryProps; rating: (event: Mo
         <Heart size={14} fill={favorite ? 'currentColor' : 'none'} />收藏</button>
       <button className="mg-rating" onClick={rating} aria-haspopup="dialog"><Star size={15} />评分<ChevronDown size={12} /></button>
       <button onClick={gallery.exportFiles}><Share size={14} />导出副本</button>
-    </> : <><span>{items.length} 项</span>{gallery.canUndo && <button onClick={gallery.undo}>撤销标记</button>}</>}
+    </> : <><span>{items.length + gallery.directories.length} 项</span>{gallery.canUndo && <button onClick={gallery.undo}>撤销标记</button>}</>}
     <div className="mg-size">
       <button title="缩小缩略图" aria-label="缩小缩略图" disabled={gridWidth <= 112}
         onClick={() => updateSettings({ gridWidth: Math.max(112, gridWidth - 14) })}><Minus size={14} /></button>
@@ -64,6 +64,15 @@ export function Gallery(props: GalleryProps) {
   const lastSearch = useRef(focusSearch)
   const filters = [query.mark !== 'all', query.stars, query.cameras.length, query.lenses.length, query.dates.length].filter(Boolean).length
   const filtered = !!(filters || query.text || query.kind !== 'all')
+  const parent = folder && ancestors(folder, settings.folders, props.temporaryRoot)[1]
+  const directories = useMemo(() => {
+    if (filters || query.kind !== 'all') return []
+    const text = query.text.trim().toLowerCase()
+    const paths = text ? props.directories.filter(path => folderName(path).toLowerCase().includes(text)) : props.directories
+    return query.sort === 'name' && query.descending ? [...paths].reverse() : paths
+  }, [props.directories, filters, query])
+  const gallery = { ...props, directories }
+  const count = props.items.length + directories.length
   const loadDetails = useEffectEvent(() => {
     if (!props.loadingDetails) props.loadDetails()
   })
@@ -87,19 +96,23 @@ export function Gallery(props: GalleryProps) {
     setMenu({ kind, left, top: rect.bottom + 5 })
   }
 
+  function folderMenu(event: MouseEvent, path?: string) {
+    event.preventDefault()
+    setMenu({ kind: path ? 'folder' : 'recent', path, left: event.clientX, top: event.clientY })
+  }
+
   return <div className="mpic-gallery" data-sidebar={sidebar}>
-    {sidebar && <GallerySidebar gallery={props} context={(event, path) => {
-      event.preventDefault()
-      setMenu({ kind: path ? 'folder' : 'recent', path, left: event.clientX, top: event.clientY })
-    }} />}
+    {sidebar && <GallerySidebar gallery={props} context={folderMenu} />}
     <div className="mg-main">
       <header className="mg-header" data-tauri-drag-region="">
         <button aria-label="切换侧栏" aria-expanded={sidebar} title="切换侧栏" onClick={() => setSidebar(!sidebar)}>
           <PanelLeft size={19} /></button>
+        {parent && <button aria-label="返回上一级" title={`返回上一级 · ${folderName(parent)}`} onClick={() => props.browse(parent)}>
+          <ArrowUp size={18} /></button>}
         {folder ? <button className="mg-title" title={folder} onClick={event => showMenu(event, 'location')}>
           <span className="mg-ellipsis">{props.title}</span><ChevronDown size={13} /></button> :
           <strong className="mg-title mg-ellipsis" data-tauri-drag-region="">{props.title || '图库'}</strong>}
-        <span className="mg-count" data-tauri-drag-region="">{props.items.length} 项</span>
+        <span className="mg-count" data-tauri-drag-region="">{count} 项</span>
         <div className="mg-search"><Search size={15} />
           <input ref={search} type="text" spellCheck={false} aria-label="搜索当前范围的文件名" placeholder="搜索文件名"
             value={query.text} onChange={event => updateQuery({ text: event.target.value })}
@@ -141,14 +154,14 @@ export function Gallery(props: GalleryProps) {
           <button title="刷新" aria-label="刷新" onClick={props.refresh}><RefreshCw size={16} /></button>
         </>}
       </div>
-      {!!props.items.length && scanError && <div className="mg-warning" role="alert"><CircleAlert size={16} />
+      {!!count && scanError && <div className="mg-warning" role="alert"><CircleAlert size={16} />
         <span className="mg-ellipsis" title={scanError}>{scanError}</span><button onClick={props.refresh}>重试</button>
         <button onClick={() => props.addFolder()}>选择位置…</button></div>}
-      <GalleryGrid gallery={props} search={search} context={(event, file) =>
+      <GalleryGrid key={folder ?? props.quick} gallery={gallery} search={search} folderMenu={folderMenu} context={(event, file) =>
         setMenu({ kind: 'item', path: file.path, left: event.clientX, top: event.clientY })}>
         <Empty gallery={props} filtered={filtered} />
       </GalleryGrid>
-      <Footer gallery={props} rating={event => showMenu(event, 'rating')} />
+      <Footer gallery={gallery} rating={event => showMenu(event, 'rating')} />
     </div>
     {menu && <GalleryMenu gallery={props} menu={menu} close={() => setMenu(undefined)} />}
   </div>

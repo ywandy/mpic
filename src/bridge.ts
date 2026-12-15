@@ -18,7 +18,7 @@ export const recordChange = (action: 'change' | 'visit' | 'undo' | 'forget', fil
   invoke<{library: Library; focus?: string}>('records', { action, files, pairs, ...options })
 export const choose = (kind: 'file' | 'folder') => invoke<Opened>('choose', { kind })
 export const pendingFiles = () => invoke<Opened>('pending_files')
-export const scan = (folder: string, recursive: boolean, ticket: number) => invoke<Scan>('scan', { folder, recursive, ticket })
+export const scan = (folder: string, recursive: boolean, ticket: number) => invoke<Scan & { directories: string[] }>('scan', { folder, recursive, ticket })
 export const cancelScan = (ticket: number) => invoke<void>('cancel_scan', { ticket })
 export const collection = (name: Quick) => invoke<Scan>('collection', { name })
 export const refreshFiles = (files: FileEntry[]) => invoke<Scan>('refresh_files', { files })

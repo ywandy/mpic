@@ -175,6 +175,7 @@ pub fn children(root: &Path) -> Result<Vec<String>, String> {
 #[derive(Default, Serialize)]
 pub struct Scan {
     pub files: Vec<FileEntry>,
+    pub directories: Vec<String>,
     pub skipped: usize,
 }
 
@@ -213,6 +214,12 @@ pub fn scan(
                 continue;
             }
         };
+        if item.depth() == 1 && item.file_type().is_dir() {
+            if let Some(path) = item.path().to_str() {
+                result.directories.push(path.to_owned());
+            }
+            continue;
+        }
         if !item.file_type().is_file() || !supported(item.path()) {
             continue;
         }
@@ -229,6 +236,9 @@ pub fn scan(
         }
     }
     order(&mut result.files);
+    result
+        .directories
+        .sort_by(|left, right| natord::compare_ignore_case(left, right));
     Ok(result)
 }
 
@@ -253,7 +263,9 @@ mod tests {
     fn scope_order_recursion_identity_cancellation() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path();
-        fs::create_dir(path.join("相册")).unwrap();
+        fs::create_dir_all(path.join("相册/第二层")).unwrap();
+        fs::create_dir(path.join(".hidden")).unwrap();
+        fs::create_dir(path.join("sample.app")).unwrap();
         for name in ["10.jpg", "2.MOV", "相册/3.NEF", ".hidden.jpg", "readme.txt"] {
             fs::write(path.join(name), b"test").unwrap();
         }
@@ -261,9 +273,11 @@ mod tests {
         std::os::unix::fs::symlink(path, path.join("相册/loop")).unwrap();
         let epoch = AtomicU64::new(1);
         let flat = scan(path, false, &epoch, 1, |_| ()).unwrap();
+        assert_eq!(flat.directories, children(path).unwrap());
         assert_eq!(flat.files.len(), 2);
         assert_eq!(flat.files[0].name, "2.MOV");
         let deep = scan(path, true, &epoch, 1, |_| ()).unwrap();
+        assert_eq!(deep.directories, flat.directories);
         assert_eq!(deep.files.len(), 3);
         assert!(deep.files[1].is_raw);
         assert_eq!(children(path).unwrap().len(), 1);

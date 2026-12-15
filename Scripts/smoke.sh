@@ -7,7 +7,8 @@ npm run build
 work=$(mktemp -d "$PWD/.build/smoke.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export MPIC_TEST_DIRECTORY="$work/library"
-mkdir -p "$work/media"
+mkdir -p "$work/media/旅行/海边" "$work/media/.隐藏"
+cp Tests/fixtures/exposure.jpg "$work/media/旅行/海边/日落.jpg"
 cp Tests/fixtures/exposure.jpg "$work/media/01 灰阶.jpg"
 ffmpeg -loglevel error -f lavfi -i 'smptebars=size=1280x720' -frames:v 1 "$work/media/02.png"
 ffmpeg -loglevel error -f lavfi -i 'testsrc2=size=960x540:rate=24' -t 8 -c:v libx264 -pix_fmt yuv420p "$work/media/03.mp4"

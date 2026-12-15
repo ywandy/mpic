@@ -12,7 +12,8 @@ function contains(root: string, path: string | null) {
   return path === root || !!path?.startsWith(root.replace(/[\\/]$/, '') + (root.includes('\\') ? '\\' : '/'))
 }
 
-export function ancestors(path: string, roots: string[]) {
+export function ancestors(path: string, roots: string[], temporaryRoot: string | null) {
+  if (temporaryRoot) roots = [temporaryRoot]
   const paths = [path]
   while (path !== '/' && !roots.includes(path)) {
     const separator = Math.max(path.lastIndexOf('/'),path.lastIndexOf('\\'))
@@ -70,7 +71,7 @@ const collections = [ ['favorites', '收藏', Heart], ['recent', '最近浏览',
 
 export function GallerySidebar({ gallery, context }: SidebarProps) {
   const { folder, settings, quick } = gallery
-  const temporary = folder && !settings.folders.some(root => contains(root, folder))
+  const temporary = gallery.temporaryRoot
   return <aside className="mg-sidebar" aria-label="图库来源">
     <div className="mg-brand" data-tauri-drag-region="">mpic</div>
     <nav>
@@ -80,8 +81,8 @@ export function GallerySidebar({ gallery, context }: SidebarProps) {
         <Icon size={15} />{label}
       </button>)}
       <h3>文件夹</h3>
-      {temporary && <>
-        <Branch key={folder} path={folder} depth={0} gallery={gallery} context={context} />
+      {temporary && folder && <>
+        <Branch key={temporary} path={temporary} depth={0} gallery={gallery} context={context} />
         <button className="mg-pin" onClick={() => gallery.addFolder(folder)}>将此文件夹加入图库</button>
       </>}
       {settings.folders.map(path => <Branch key={path} path={path} depth={0} gallery={gallery} context={context} />)}

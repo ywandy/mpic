@@ -28,6 +28,14 @@ impl Access {
         }
     }
 
+    pub fn allow_children(&self, root: &Path, directories: &[String]) {
+        let children = directories
+            .iter()
+            .map(PathBuf::from)
+            .filter(|path| path.parent() == Some(root));
+        self.directories.write().unwrap().extend(children);
+    }
+
     pub fn allow_files(&self, files: &[FileEntry]) {
         let mut allowed = self.files.write().unwrap();
         for file in files {
@@ -88,6 +96,21 @@ impl Access {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_tiles_allow_only_direct_children() {
+        let source = tempfile::tempdir().unwrap();
+        let root = source.path().canonicalize().unwrap();
+        let child = root.join("旅行");
+        let nested = child.join("海边");
+        std::fs::create_dir_all(&nested).unwrap();
+        let scope = Access::default();
+        scope.allow_children(&root, &catalog::children(&root).unwrap());
+        assert_eq!(scope.directory(&child).unwrap(), child);
+        assert!(scope.directory(&nested).is_err());
+        assert!(scope.directory(root.parent().unwrap()).is_err());
+    }
+
     #[test]
     fn known_folder_can_reconnect_after_startup() {
         let root = tempfile::tempdir().unwrap();

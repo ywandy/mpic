@@ -191,6 +191,7 @@ function App() {
     {session.viewing && session.current ? <Viewer {...common} showRaw={session.showRaw} toggleRaw={session.toggleRaw}
       go={session.go} back={session.back} openSettings={openSettings} clipboard={session.clipboard} subset={Boolean(session.subset)} />
     : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
+      directories={session.directories} temporaryRoot={session.temporaryRoot}
       selected={session.selected} select={session.select} selectAll={session.selectAll} clear={session.clear} open={session.open}
       browse={session.browse} browseQuick={session.browseQuick} addFolder={session.addFolder} removeFolder={session.removeFolder}
       chooseFiles={session.chooseFiles} openSettings={openSettings} forgetRecent={session.forgetRecent}

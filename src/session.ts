@@ -8,6 +8,8 @@ const collectionNames = { favorites: '收藏', recent: '最近浏览', rated: '�
 export class Session {
   library: Library
   folder: string | null = null
+  directories: string[] = []
+  temporaryRoot: string | null = null
   quick: Quick | null = null
   temporary = false
   clipboard = false
@@ -89,6 +91,8 @@ export class Session {
     this.loadingDetails = this.completed = this.viewing = this.showRaw = false
     this.clipboard = nextClipboard
     this.folder = this.quick = null
+    this.directories = []
+    this.temporaryRoot = null
     this.temporary = false
     this.tempRecursive = false
     this.scanError = ''
@@ -197,6 +201,7 @@ export class Session {
     try {
       const result = await api.scan(folder, this.recursive, ticket)
       if (ticket !== this.ticket) return
+      this.directories = result.directories
       if (opening && !result.files.some(file => file.key === opening.key)) result.files.unshift(opening)
       const target = this.current?.path ?? (restore || undefined)
       this.replace(result.files, target)
@@ -227,7 +232,9 @@ export class Session {
     this.reset(Boolean(opened.clipboard))
     this.temporary = true
     this.viewing = true
-    this.folder = opened.folder ?? null
+    const folder = opened.folder ?? null
+    this.folder = folder
+    if (folder && !this.settings.folders.some(root => inFolder(root, folder))) this.temporaryRoot = folder
     this.replace(opened.files, first.path)
     this.showRaw = this.current?.raw?.path === first.path
     if (this.folder) void this.scanFolder(first)
@@ -260,9 +267,11 @@ export class Session {
   }
 
   browse = (path: string) => {
+    const root = this.temporaryRoot
     this.reset()
     this.folder = path
     this.temporary = !this.settings.folders.some(root => inFolder(root, path))
+    if (this.temporary) this.temporaryRoot = root && inFolder(root, path) ? root : path
     if (!this.temporary) this.updateSettings({lastFolder: path})
     void this.scanFolder()
   }
