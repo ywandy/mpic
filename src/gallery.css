@@ -206,3 +206,12 @@
   .mg-types { gap: 3px; }
   .mg-footer > button { padding: 0 6px; gap: 5px; }
 }
+
+.mg-marquee {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: var(--tint);
+  border-radius: 2px;
+}

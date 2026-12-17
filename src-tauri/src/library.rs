@@ -208,6 +208,38 @@ impl Library {
         Ok(())
     }
 
+    pub fn compatible(&self, jpg: &str, raw: &str) -> bool {
+        match (self.store.records.get(jpg), self.store.records.get(raw)) {
+            (Some(a), Some(b)) => a.mark == b.mark && a.stars == b.stars,
+            _ => true,
+        }
+    }
+
+    pub fn undo_target(&self) -> Option<(String, String)> {
+        self.changes
+            .last()
+            .map(|change| (change.focus_key.clone(), change.focus_path.clone()))
+    }
+
+    pub fn patch(&mut self, label: &str, patch: Value) -> Result<(), String> {
+        let fields = patch.as_object().ok_or("图库设置应为对象")?;
+        let mut settings = serde_json::to_value(&self.store.settings).map_err(|e| e.to_string())?;
+        for (key, value) in fields {
+            match key.as_str() {
+                "theme" | "historyEnabled" | "wheelNavigates" | "autoAdvance" => (),
+                "gridWidth" | "positions" | "folders" | "lastFolder" | "recursiveFolders"
+                | "waterfall"
+                    if label == "main" =>
+                {
+                    ()
+                }
+                _ => return Err("当前窗口无法更改此设置".into()),
+            }
+            settings[key] = value.clone();
+        }
+        self.update(settings)
+    }
+
     pub fn update(&mut self, settings: Value) -> Result<(), String> {
         if !settings.is_object() {
             return Err("图库设置应为对象。".into());
@@ -353,6 +385,40 @@ impl Library {
         self.commit(next)
     }
 
+    pub fn remove_files(&mut self, keys: &std::collections::HashSet<String>) -> Result<(), String> {
+        // Disk moves already happened. Keep the live library consistent even when saving fails.
+        self.store.records.retain(|key, _| !keys.contains(key));
+        self.store.recent.retain_mut(|visit| {
+            if visit.raw_key.as_ref().is_some_and(|key| keys.contains(key)) {
+                visit.raw_key = None;
+                visit.raw_path = None;
+            }
+            if !keys.contains(&visit.key) {
+                return true;
+            }
+            if let Some((key, path)) = visit.raw_key.take().zip(visit.raw_path.take()) {
+                visit.key = key;
+                visit.path = path;
+                return true;
+            }
+            false
+        });
+        self.changes.retain_mut(|change| {
+            change.before.retain(|key, _| !keys.contains(key));
+            if keys.contains(&change.focus_key) {
+                if let Some((key, old)) = change.before.iter().next() {
+                    change.focus_key.clone_from(key);
+                    if let Some(record) = self.store.records.get(key).or(old.as_ref()) {
+                        change.focus_path.clone_from(&record.path);
+                    }
+                }
+            }
+            !change.before.is_empty()
+        });
+        save(&self.path, &self.store, false)
+            .map_err(|e| format!("文件已移走，图库记录保存失败，请重新核对。{e}"))
+    }
+
     pub fn forget(&mut self, path: Option<String>) -> Result<(), String> {
         let mut next = self.store.clone();
         next.recent
@@ -373,6 +439,48 @@ mod tests {
         let path = dir.join(name);
         fs::write(&path, [42]).unwrap();
         entry(&path).unwrap()
+    }
+
+    #[test]
+    fn remove_only_successful_members_of_undo_and_history() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Library::load(root.path()).unwrap();
+        let jpg = photo(root.path(), "A.jpg");
+        let raw = photo(root.path(), "A.ARW");
+        db.visit(&jpg, Some(&raw)).unwrap();
+        db.change(&[jpg.clone(), raw.clone()], Some("favorite".into()), None)
+            .unwrap();
+        db.remove_files(&[jpg.key.clone()].into_iter().collect())
+            .unwrap();
+        assert_eq!(db.snapshot()["recent"][0]["key"], raw.key);
+        assert!(db.snapshot()["records"][&jpg.key].is_null());
+        assert_eq!(db.undo().unwrap(), Some(raw.path));
+        assert_eq!(db.snapshot()["records"], json!({}));
+        assert_eq!(
+            Library::load(root.path()).unwrap().snapshot()["records"],
+            json!({})
+        );
+    }
+
+    #[test]
+    fn viewer_patch_preserves_gallery_and_explicit_null() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Library::load(temp.path()).unwrap();
+        db.patch("main",json!({"folders":["A"],"lastFolder":"A/B","gridWidth":210,"positions":{"A/B":"A/B/1.jpg"}})).unwrap();
+        db.patch("viewer-1", json!({"theme":"light","wheelNavigates":true}))
+            .unwrap();
+        assert!(db
+            .patch("viewer-2", json!({"gridWidth":112,"theme":"dark"}))
+            .is_err());
+        let mut again = Library::load(temp.path()).unwrap();
+        let state = &again.snapshot()["settings"];
+        assert_eq!(state["positions"]["A/B"], "A/B/1.jpg");
+        assert_eq!(state["lastFolder"], "A/B");
+        assert_eq!(state["gridWidth"], 210.);
+        assert_eq!(state["theme"], "light");
+        assert_eq!(state["wheelNavigates"], true);
+        again.patch("main", json!({"lastFolder":null})).unwrap();
+        assert!(again.snapshot()["settings"]["lastFolder"].is_null());
     }
 
     #[test]

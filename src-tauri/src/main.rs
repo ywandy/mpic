@@ -7,7 +7,9 @@ mod export;
 mod library;
 mod media;
 mod protocol;
+mod trash;
 mod update;
+mod viewer_window;
 
 use commands::{send_paths, Session};
 use tauri::menu::{AboutMetadata, Menu, MenuBuilder, SubmenuBuilder};
@@ -49,6 +51,14 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .text("add", "添加文件夹…")
         .text("refresh", "刷新目录")
         .text("export", "导出副本…")
+        .text(
+            "trash",
+            if cfg!(windows) {
+                "移到回收站…"
+            } else {
+                "移到废纸篓…"
+            },
+        )
         .separator()
         .close_window_with_text("关闭窗口")
         .build()?;
@@ -70,20 +80,73 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .fullscreen_with_text("切换全屏")
         .minimize_with_text("最小化")
         .build()?;
+    let windows = SubmenuBuilder::new(app, "窗口")
+        .text("gallery-window", "显示图库")
+        .build()?;
+    #[cfg(target_os = "macos")]
+    windows.set_as_windows_menu_for_nsapp()?;
     MenuBuilder::new(app)
-        .items(&[&application, &file, &edit, &view])
+        .items(&[&application, &file, &edit, &view, &windows])
         .build()
+}
+
+#[cfg(feature = "smoke")]
+#[tauri::command]
+fn smoke_fixture(window: tauri::WebviewWindow, kind: String) -> Result<(), String> {
+    let base = std::path::PathBuf::from(
+        std::env::var_os("MPIC_TEST_DIRECTORY").ok_or("missing temporary library")?,
+    );
+    let folder = base.parent().ok_or("missing fixture")?.join("jpg");
+    match kind.as_str() {
+        "folder" => send_paths(window.app_handle(), vec![folder]),
+        "batch" => send_paths(
+            window.app_handle(),
+            (1..=50)
+                .map(|n| folder.join(format!("{n:03}.jpg")))
+                .collect(),
+        ),
+        #[cfg(target_os = "macos")]
+        "gallery.png" | "manifest.png" | "viewer.png" => {
+            let name = std::ffi::CString::new(kind).unwrap();
+            window
+                .with_webview(move |view| unsafe {
+                    unsafe extern "C" {
+                        fn mpic_test_snapshot(
+                            view: *mut std::ffi::c_void,
+                            name: *const std::ffi::c_char,
+                        );
+                    }
+                    mpic_test_snapshot(view.inner(), name.as_ptr());
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        _ => return Err("unknown smoke fixture".into()),
+    }
+    Ok(())
+}
+
+#[cfg(feature = "smoke")]
+#[tauri::command]
+fn smoke_external(window: tauri::WebviewWindow, state: tauri::State<'_, Session>) -> bool {
+    state
+        .windows
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .is_ok_and(|entry| entry.scan_allowed)
 }
 
 fn main() {
     let session = Session::default();
-    let arguments = std::env::args_os()
+    let arguments: Vec<_> = std::env::args_os()
         .skip(1)
         .map(std::path::PathBuf::from)
         .filter(|path| path.exists())
         .filter_map(|path| path.canonicalize().ok())
         .collect();
-    *session.pending.lock().unwrap() = arguments;
+    if !arguments.is_empty() {
+        session.pending.lock().unwrap().push_back(arguments);
+    }
     let mut context = tauri::generate_context!();
     if cfg!(feature = "smoke") {
         context.config_mut().app.windows[0].background_throttling =
@@ -133,7 +196,7 @@ fn main() {
             });
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(70));
+                std::thread::sleep(std::time::Duration::from_secs(120));
                 handle.exit(2);
             });
             Ok(())
@@ -145,8 +208,11 @@ fn main() {
             return;
         }
         #[cfg(target_os = "macos")]
-        if let Err(error) = window.with_webview(|view| unsafe { mpic_apply_material(view.inner()) })
-        {
+        if let Err(error) = window.with_webview(|view| unsafe {
+            mpic_apply_material(view.inner());
+            mpic_watch_material(view.inner());
+            mpic_trackpad(view.inner());
+        }) {
             eprintln!("无法同步窗口材质：{error}");
         }
         #[cfg(feature = "smoke")]
@@ -160,9 +226,60 @@ fn main() {
         .manage(session)
         .menu(menu)
         .on_menu_event(|app, event| {
-            let _ = app.emit("menu-action", event.id().as_ref());
+            let command = event.id().as_ref();
+            if command == "gallery-window" {
+                let _ = viewer_window::show_gallery(app.clone());
+                return;
+            }
+            if let Some(window) = app
+                .webview_windows()
+                .into_values()
+                .find(|w| w.is_focused().unwrap_or(false))
+            {
+                let _ = app.emit_to(window.label(), "menu-action", command);
+            }
         })
         .on_window_event(|window, event| {
+            let label = window.label();
+            let app = window.app_handle();
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                viewer_window::destroy(&app.state::<Session>(), label);
+                if label == "main" {
+                    app.exit(0);
+                }
+            }
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                if label != "main" {
+                    let state = app.state::<Session>();
+                    let mut windows = state.windows.lock().unwrap();
+                    windows.recent.retain(|name| name != label);
+                    windows.recent.push(label.to_owned());
+                }
+                if let Some(menu) = window.menu().or_else(|| app.menu()) {
+                    for group in menu.items().unwrap_or_default() {
+                        if let Some(sub) = group.as_submenu() {
+                            for id in [
+                                "info",
+                                "fit",
+                                "actual",
+                                "immersive",
+                                "refresh",
+                                "update",
+                                "search",
+                                "select-all",
+                            ] {
+                                if let Some(item) = sub.get(id) {
+                                    if let Some(item) = item.as_menuitem() {
+                                        let viewer =
+                                            matches!(id, "info" | "fit" | "actual" | "immersive");
+                                        let _ = item.set_enabled(viewer == (label != "main"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 send_paths(window.app_handle(), paths.clone());
             }
@@ -181,8 +298,15 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(feature = "smoke")]
+            smoke_external,
+            #[cfg(feature = "smoke")]
+            smoke_fixture,
             update::check_update,
             update::install_update,
+            trash::prepare_trash,
+            trash::cancel_trash,
+            trash::move_to_trash,
             commands::load_library,
             commands::save_settings,
             commands::records,
@@ -198,7 +322,10 @@ fn main() {
             commands::drag_files,
             commands::copy_files,
             commands::paste,
-            commands::release_clipboard,
+            viewer_window::set_pair_state,
+            viewer_window::open_viewer,
+            viewer_window::take_viewer_seed,
+            viewer_window::show_gallery,
             commands::reveal,
             commands::export_one,
             commands::cancel_export
@@ -206,17 +333,6 @@ fn main() {
         .build(context)
         .expect("无法启动 mpic")
         .run(|app, event| match event {
-            #[cfg(target_os = "macos")]
-            RunEvent::Ready => {
-                if let Some(window) = app.get_webview_window("main") {
-                    if let Err(error) = window.with_webview(|view| unsafe {
-                        mpic_watch_material(view.inner());
-                        mpic_trackpad(view.inner());
-                    }) {
-                        eprintln!("无法监听辅助功能和三指手势：{error}");
-                    }
-                }
-            }
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => send_paths(
                 app,

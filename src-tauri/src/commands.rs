@@ -4,24 +4,21 @@ use crate::{
     export,
     library::Library,
     media,
+    viewer_window::{Source, Windows},
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Mutex,
-};
-use tauri::{AppHandle, Emitter, Manager, State};
+use std::sync::{atomic::Ordering, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 #[derive(Default)]
 pub struct Session {
     pub access: Access,
-    pub pending: Mutex<Vec<PathBuf>>,
+    pub pending: Mutex<std::collections::VecDeque<Vec<PathBuf>>>,
     pub library: Mutex<Option<Library>>,
     library_lock: Mutex<Option<std::fs::File>>,
-    pub clipboard: Mutex<Option<tempfile::TempDir>>,
-    generation: AtomicU64,
-    cancelled: AtomicBool,
+    pub clipboard: Mutex<Option<(String, tempfile::TempDir)>>,
+    pub windows: Mutex<Windows>,
 }
 
 fn error(problem: impl std::fmt::Display) -> String {
@@ -32,11 +29,32 @@ pub fn send_paths(app: &AppHandle, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    *app.state::<Session>().pending.lock().unwrap() = paths;
-    let _ = app.emit("open-files", ());
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+    app.state::<Session>()
+        .pending
+        .lock()
+        .unwrap()
+        .push_back(paths);
+    let _ = app.emit_to("main", "open-files", ());
+}
+
+fn external(session: &Session, files: &[FileEntry], clipboard: bool) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut source = Source::new(files);
+    source.clipboard = clipboard;
+    session
+        .windows
+        .lock()
+        .unwrap()
+        .external
+        .insert(id.clone(), source);
+    id
+}
+
+fn gallery(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("请从图库打开".into())
     }
 }
 
@@ -70,26 +88,45 @@ fn opened(session: &Session, paths: Vec<PathBuf>) -> Result<Value, String> {
         session.access.allow_dir(directory);
     }
     session.access.allow_files(&result.files);
-    Ok(json!({"files":result.files,"folder":folder,"skipped":result.skipped}))
+    Ok(
+        json!({"external":external(session,&result.files,false),"files":result.files,"folder":folder,"skipped":result.skipped}),
+    )
 }
 
 #[tauri::command]
-pub fn pending_files(state: State<'_, Session>) -> Result<Value, String> {
-    let paths = std::mem::take(&mut *state.pending.lock().unwrap());
+pub fn pending_files(window: WebviewWindow, state: State<'_, Session>) -> Result<Value, String> {
+    gallery(&window)?;
+    let paths = state
+        .pending
+        .lock()
+        .unwrap()
+        .pop_front()
+        .unwrap_or_default();
     opened(&state, paths)
 }
 
 #[tauri::command]
-pub async fn choose(state: State<'_, Session>, kind: String) -> Result<Value, String> {
+pub async fn choose(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    kind: String,
+) -> Result<Value, String> {
     let picker = rfd::AsyncFileDialog::new();
     if kind == "destination" {
         let Some(folder) = picker.set_title("选择导出位置").pick_folder().await else {
             return Ok(Value::Null);
         };
         let path = folder.path().canonicalize().map_err(error)?;
-        state.access.grant_destination(path.clone())?;
+        state
+            .windows
+            .lock()
+            .unwrap()
+            .get(window.label())?
+            .destination
+            .grant_destination(path.clone())?;
         return Ok(json!(path));
     }
+    gallery(&window)?;
     let paths = if kind == "folder" {
         picker.set_title("添加文件夹").pick_folders().await
     } else {
@@ -111,7 +148,11 @@ pub async fn choose(state: State<'_, Session>, kind: String) -> Result<Value, St
 }
 
 #[tauri::command]
-pub async fn load_library(app: AppHandle, state: State<'_, Session>) -> Result<Value, String> {
+pub async fn load_library(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, Session>,
+) -> Result<Value, String> {
     let dir = if cfg!(feature = "smoke") {
         std::env::var_os("MPIC_TEST_DIRECTORY")
             .map(PathBuf::from)
@@ -119,6 +160,7 @@ pub async fn load_library(app: AppHandle, state: State<'_, Session>) -> Result<V
     } else {
         app.path().app_data_dir().map_err(error)?
     };
+    let windows = state.windows.lock().unwrap();
     let mut stored = state.library.lock().unwrap();
     if stored.is_none() {
         std::fs::create_dir_all(&dir).map_err(error)?;
@@ -134,7 +176,7 @@ pub async fn load_library(app: AppHandle, state: State<'_, Session>) -> Result<V
         *stored = Some(Library::load(&dir)?);
         *state.library_lock.lock().unwrap() = Some(lock);
     }
-    let snapshot = stored.as_ref().unwrap().snapshot();
+    let snapshot = windows.snapshot(stored.as_ref().unwrap(), window.label());
     let settings = &snapshot["settings"];
     if let Some(folders) = settings["folders"].as_array() {
         for folder in folders.iter().filter_map(Value::as_str) {
@@ -154,7 +196,13 @@ pub async fn load_library(app: AppHandle, state: State<'_, Session>) -> Result<V
 }
 
 #[tauri::command]
-pub async fn save_settings(state: State<'_, Session>, settings: Value) -> Result<(), String> {
+pub async fn save_settings(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    settings: Value,
+) -> Result<Value, String> {
+    let mut windows = state.windows.lock().unwrap();
+    windows.get(window.label())?;
     let mut stored = state.library.lock().unwrap();
     let library = stored.as_mut().ok_or("图库尚未就绪")?;
     let old = library.snapshot();
@@ -170,11 +218,16 @@ pub async fn save_settings(state: State<'_, Session>, settings: Value) -> Result
             }
         }
     }
-    library.update(settings)
+    if let Some(path) = settings["lastFolder"].as_str() {
+        state.access.directory(Path::new(path))?;
+    }
+    library.patch(window.label(), settings)?;
+    Ok(windows.publish(&window, json!({"settings":library.snapshot()["settings"]})))
 }
 
 #[tauri::command]
 pub async fn records(
+    window: WebviewWindow,
     state: State<'_, Session>,
     action: String,
     files: Vec<FileEntry>,
@@ -183,11 +236,27 @@ pub async fn records(
     stars: Option<u8>,
     path: Option<String>,
 ) -> Result<Value, String> {
+    let mut windows = state.windows.lock().unwrap();
+    windows.get(window.label())?;
+    let scope = &windows.entries[window.label()].source;
     for file in &files {
+        if !scope.contains(file) {
+            return Err("文件已离开当前列表".into());
+        }
         state.access.verify(file)?;
+    }
+    for (jpg, raw) in &pairs {
+        let Some((a, b)) = scope.files.get(jpg).zip(scope.files.get(raw)) else {
+            return Err("配对已变化".into());
+        };
+        if !scope.paired(a, b) || windows.split.contains(jpg) || windows.split.contains(raw) {
+            return Err("配对已变化".into());
+        }
     }
     let mut stored = state.library.lock().unwrap();
     let library = stored.as_mut().ok_or("图库尚未就绪")?;
+    let before = library.snapshot();
+    let target = library.undo_target();
     let mut focus = None;
     match action.as_str() {
         "change" => library.change_groups(&files, &pairs, mark, stars)?,
@@ -196,7 +265,46 @@ pub async fn records(
         "forget" => library.forget(path)?,
         _ => return Err("无效的图库操作".into()),
     }
-    Ok(json!({"library":library.snapshot(),"focus":focus}))
+    let after = library.snapshot();
+    let mut change = json!({"canUndo":after["canUndo"]});
+    if before["recent"] != after["recent"] {
+        change["recent"] = after["recent"].clone();
+    }
+    if before["records"] != after["records"] {
+        let mut edits = serde_json::Map::new();
+        for key in before["records"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .chain(after["records"].as_object().unwrap().keys())
+        {
+            if before["records"][key] != after["records"][key] {
+                edits.insert(key.clone(), after["records"][key].clone());
+            }
+        }
+        let mut touched = Vec::new();
+        for entry in windows.entries.values() {
+            for (jpg, raw) in &entry.source.pairs {
+                if !edits.contains_key(jpg) && !edits.contains_key(raw) {
+                    continue;
+                }
+                let a = &before["records"][jpg];
+                let b = &before["records"][raw];
+                let compatible = a.is_null()
+                    || b.is_null()
+                    || (a["mark"] == b["mark"] && a["stars"] == b["stars"]);
+                if compatible != library.compatible(jpg, raw) {
+                    touched.extend([jpg.clone(), raw.clone()]);
+                }
+            }
+        }
+        for key in touched {
+            windows.touch(&key);
+        }
+        change["records"] = Value::Object(edits);
+    }
+    let event = windows.publish(&window, change);
+    Ok(json!({"change":event,"focus":focus,"target":if action=="undo" {target} else {None}}))
 }
 
 #[tauri::command]
@@ -218,7 +326,23 @@ pub async fn refresh_files(
 }
 
 #[tauri::command]
-pub async fn collection(state: State<'_, Session>, name: String) -> Result<Scan, String> {
+pub async fn collection(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    name: String,
+    ticket: u64,
+) -> Result<Scan, String> {
+    gallery(&window)?;
+    let generation = state
+        .windows
+        .lock()
+        .unwrap()
+        .get(window.label())?
+        .generation
+        .clone();
+    if generation.fetch_max(ticket, Ordering::Relaxed) > ticket {
+        return Err("扫描已停止".into());
+    }
     let snapshot = state
         .library
         .lock()
@@ -263,33 +387,87 @@ pub async fn collection(state: State<'_, Session>, name: String) -> Result<Scan,
             .files
             .sort_by(|left, right| natord::compare_ignore_case(&left.name, &right.name));
     }
+    let mut windows = state.windows.lock().unwrap();
+    if generation.load(Ordering::Relaxed) != ticket {
+        return Err("扫描已停止".into());
+    }
+    result
+        .files
+        .retain(|file| !windows.removed.contains(&file.key));
     state.access.allow_files(&result.files);
+    let entry = windows.get(window.label())?;
+    entry.folder = None;
+    entry.source = Source::new(&result.files);
     Ok(result)
 }
 
 #[tauri::command]
 pub async fn scan(
+    window: WebviewWindow,
     app: AppHandle,
     folder: PathBuf,
     recursive: bool,
     ticket: u64,
+    preview: bool,
 ) -> Result<Scan, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Session>();
         let root = state.access.directory(&folder)?;
-        if state.generation.fetch_max(ticket, Ordering::Relaxed) > ticket {
+        let generation = {
+            let mut windows = state.windows.lock().unwrap();
+            let entry = windows.get(window.label())?;
+            if window.label() != "main"
+                && (!entry.scan_allowed || recursive || entry.folder.as_ref() != Some(&folder))
+            {
+                return Err("请在当前看图目录浏览".into());
+            }
+            entry.generation.clone()
+        };
+        if generation.fetch_max(ticket, Ordering::Relaxed) > ticket {
             return Err("扫描已停止".into());
         }
-        let result = catalog::scan(&root, recursive, &state.generation, ticket, |batch| {
-            if state.generation.load(Ordering::Relaxed) == ticket {
+        let result = catalog::scan(&root, recursive, &generation, ticket, |batch| {
+            let mut windows = state.windows.lock().unwrap();
+            if generation.load(Ordering::Relaxed) != ticket {
+                return;
+            }
+            let Ok(entry) = windows.get(window.label()) else {
+                return;
+            };
+            if preview && window.label() == "main" {
+                entry.source = Source::new(batch);
                 state.access.allow_files(batch);
-                let _ = app.emit("scan-first", json!({"ticket":ticket,"files":batch}));
+                let _ = window.emit_to(
+                    window.label(),
+                    "scan-first",
+                    json!({"ticket":ticket,"files":batch}),
+                );
             }
         })?;
-        if state.generation.load(Ordering::Relaxed) != ticket {
+        let mut windows = state.windows.lock().unwrap();
+        if generation.load(Ordering::Relaxed) != ticket {
             return Err("扫描已停止".into());
         }
+        if result
+            .files
+            .iter()
+            .chain(result.raw_candidates.iter().filter_map(|r| r.file.as_ref()))
+            .any(|file| {
+                windows.removed.contains(&file.key)
+                    && catalog::entry(Path::new(&file.path)).as_ref().ok() != Some(file)
+            })
+        {
+            return Err("扫描期间原件已移走，请刷新。".into());
+        }
+        windows.install_scan(&window, Source::scanned(&result), root.clone())?;
         state.access.allow_children(&root, &result.directories);
+        for file in result
+            .raw_candidates
+            .iter()
+            .filter_map(|candidate| candidate.file.as_ref())
+        {
+            state.access.allow_files(std::slice::from_ref(file));
+        }
         state.access.allow_files(&result.files);
         Ok(result)
     })
@@ -298,8 +476,10 @@ pub async fn scan(
 }
 
 #[tauri::command]
-pub fn cancel_scan(state: State<'_, Session>, ticket: u64) {
-    state.generation.fetch_max(ticket, Ordering::Relaxed);
+pub fn cancel_scan(window: WebviewWindow, state: State<'_, Session>, ticket: u64) {
+    if let Ok(entry) = state.windows.lock().unwrap().get(window.label()) {
+        entry.generation.fetch_max(ticket, Ordering::Relaxed);
+    }
 }
 
 #[tauri::command]
@@ -322,6 +502,7 @@ pub async fn info(app: AppHandle, file: FileEntry) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn export_one(
+    window: WebviewWindow,
     app: AppHandle,
     file: FileEntry,
     folder: PathBuf,
@@ -329,20 +510,27 @@ pub async fn export_one(
     name: Option<String>,
 ) -> Result<Option<String>, String> {
     let state = app.state::<Session>();
-    state.cancelled.store(false, Ordering::Relaxed);
+    let (cancelled, destination) = {
+        let mut windows = state.windows.lock().unwrap();
+        let entry = windows.get(window.label())?;
+        (entry.cancelled.clone(), entry.destination.clone())
+    };
+    cancelled.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Session>();
-        state.access.destination(&folder)?;
+        destination.destination(&folder)?;
         state.access.verify(&file)?;
-        export::copy(&file, &folder, skip, name.as_deref(), &state.cancelled)
+        export::copy(&file, &folder, skip, name.as_deref(), &cancelled)
     })
     .await
     .map_err(error)?
 }
 
 #[tauri::command]
-pub fn cancel_export(state: State<'_, Session>) {
-    state.cancelled.store(true, Ordering::Relaxed);
+pub fn cancel_export(window: WebviewWindow, state: State<'_, Session>) {
+    if let Ok(entry) = state.windows.lock().unwrap().get(window.label()) {
+        entry.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 #[tauri::command]
@@ -390,7 +578,8 @@ pub async fn copy_files(
 }
 
 #[tauri::command]
-pub async fn paste(state: State<'_, Session>) -> Result<Value, String> {
+pub async fn paste(window: WebviewWindow, state: State<'_, Session>) -> Result<Value, String> {
+    gallery(&window)?;
     let mut board = arboard::Clipboard::new().map_err(error)?;
     if let Ok(paths) = board.get().file_list() {
         if !paths.is_empty() {
@@ -412,13 +601,10 @@ pub async fn paste(state: State<'_, Session>) -> Result<Value, String> {
     .map_err(error)?;
     let file = catalog::entry(&path)?;
     state.access.allow_files(std::slice::from_ref(&file));
-    *state.clipboard.lock().unwrap() = Some(temporary);
-    Ok(json!({"clipboard":true,"files":[file]}))
-}
-
-#[tauri::command]
-pub fn release_clipboard(state: State<'_, Session>) {
-    state.clipboard.lock().unwrap().take();
+    *state.clipboard.lock().unwrap() = Some((file.key.clone(), temporary));
+    Ok(
+        json!({"external":external(&state,std::slice::from_ref(&file),true),"clipboard":true,"files":[file]}),
+    )
 }
 
 #[tauri::command]
@@ -468,7 +654,12 @@ pub fn drag_files(state: State<'_, Session>, files: Vec<FileEntry>) -> Result<()
 
 #[tauri::command]
 pub async fn set_default(suffix: String) -> Result<(), String> {
-    if !catalog::supported(Path::new(&format!("media.{suffix}"))) {
+    if !catalog::supported(Path::new(&format!("media.{suffix}")))
+        || matches!(
+            suffix.to_ascii_lowercase().as_str(),
+            "raw" | "orf" | "pef" | "nrw" | "srw"
+        )
+    {
         return Err("不支持此格式".into());
     }
     #[cfg(target_os = "macos")]

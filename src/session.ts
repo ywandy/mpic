@@ -1,6 +1,6 @@
 import * as api from './bridge'
-import { filterItems, freshQuery, groupFiles, locate, originals, selectRange } from './browse'
-import type { FileEntry, Library, Mark, MediaInfo, MediaItem, Query, Quick, Settings } from './types'
+import { filterItems, freshQuery, groupFiles, locate, originals, retainedSelection, sameSelection, selectRange, viewerItems } from './browse'
+import type { FileEntry, Library, LibraryChange, Mark, MediaInfo, MediaItem, Query, Quick, RawCandidate, Settings, ViewerSeed } from './types'
 
 const inFolder = (root: string, path: string) => path === root || path.startsWith(root.replace(/[\\/]$/, '') + (root.includes('\\') ? '\\' : '/'))
 const collectionNames = { favorites: '收藏', recent: '最近浏览', rated: '已评分' }
@@ -22,15 +22,21 @@ export class Session {
   items: MediaItem[] = []
   selected = new Set<string>()
   index = 0
-  subset?: Set<string>
+  subset = false
+  private original?: MediaItem[]
   details: Record<string, MediaInfo> = {}
   loadingDetails = false
   focusSearch = 0
   private files: FileEntry[] = []
+  private sourceLoaded = false
+  private candidates?: RawCandidate[]
   private grouped: MediaItem[] = []
   private anchor?: string
-  private returnPath?: string
-  private split = new Set<string>()
+  private get split() { return new Set(this.library.split) }
+  private invalid = new Set<string>()
+  private pendingSettings: Partial<Settings> = {}
+  private saving: Partial<Settings> = {}
+  private disposed = false
   private ticket = Date.now()
   private tempRecursive = false
   private metadataTicket = 0
@@ -51,7 +57,7 @@ export class Session {
   get current() { return this.items[this.index] }
   get hasSource() { return Boolean(this.folder || this.quick || this.files.length) }
   get recursive() { return this.temporary ? this.tempRecursive : Boolean(this.folder && this.settings.recursiveFolders.includes(this.folder)) }
-  get canUnpair() { return Boolean(this.current && (this.current.raw || this.split.has(this.current.path))) }
+  get canUnpair() { return Boolean(this.current && (this.current.raw || this.current.separated)) }
   get actionItems() { return this.viewing && this.current ? [this.current] : this.items.filter(item => this.selected.has(item.path)) }
 
   private enqueue(task: () => Promise<void>) {
@@ -59,26 +65,96 @@ export class Session {
     return this.sequence
   }
 
-  async flushBeforeUpdate() {
+  dispose() { this.disposed = true; clearTimeout(this.saveTimer) }
+
+  async receive(change: LibraryChange) {
+    if (this.disposed || change.revision <= this.library.revision) return
+    const gap = change.revision !== this.library.revision + 1
+    if (gap) {
+      const snapshot = await api.loadLibrary()
+      if (this.disposed || snapshot.revision < this.library.revision) return
+      this.library = snapshot
+      this.invalid = new Set(snapshot.invalid)
+    } else {
+      const records = change.records ? { ...this.library.records } : this.library.records
+      for (const [key, record] of Object.entries(change.records ?? {})) {
+        if (record) records[key] = record
+        else delete records[key]
+      }
+      this.library = { ...this.library, records, revision: change.revision,
+        canUndo: change.canUndo ?? this.library.canUndo, recent: change.recent ?? this.library.recent,
+        split: change.split ?? this.library.split, settings: change.settings ?? this.library.settings,
+        removed: change.removed ? [...this.library.removed, ...change.removed] : this.library.removed }
+    }
+    this.library.settings = { ...this.library.settings, ...this.saving, ...this.pendingSettings }
+    if (gap || change.removed) {
+      const removed = new Set(this.library.removed)
+      this.files = this.files.filter(file => !removed.has(file.key))
+      this.candidates = this.candidates?.filter(pair => !removed.has(pair.primary) && !removed.has(pair.key))
+    }
+    if (this.viewing) for (const key of change.invalid ?? []) this.invalid.add(key)
+    if (gap || change.records || change.split || change.invalid || change.removed) {
+      const focus = this.showRaw ? this.current?.raw?.path : this.current?.path
+      const fallback = this.current?.path
+      const previous = this.items
+      const previousIndex = this.index
+      this.regroup()
+      this.update(this.grouped.some(item => item.path === focus || item.raw?.path === focus) ? focus : fallback)
+      if (change.removed && fallback && this.current?.path !== fallback) {
+        const remaining = new Set(this.items.map(item => item.key))
+        const survivor = previous[previousIndex]?.raw
+        const next = survivor && remaining.has(survivor.key) ? survivor
+          : previous.slice(previousIndex + 1).find(item => remaining.has(item.key))
+            ?? previous.slice(0, previousIndex).reverse().find(item => remaining.has(item.key))
+        if (next) this.index = locate(this.items, next.path, this.index)
+      }
+      this.showRaw = !!focus && this.current?.raw?.path === focus
+      if (this.quick && change.records && !change.removed) this.refresh()
+      this.loadDetails(false)
+    }
+    this.notify()
+  }
+
+  private save = () => {
     clearTimeout(this.saveTimer)
-    await this.sequence
-    await api.saveSettings(this.settings)
+    if (!Object.keys(this.pendingSettings).length) return this.sequence
+    return this.enqueue(async () => {
+      if (!Object.keys(this.pendingSettings).length) return
+      const patch = this.pendingSettings
+      this.pendingSettings = {}
+      this.saving = patch
+      try {
+        const change = await api.saveSettings(patch)
+        this.saving = {}
+        await this.receive(change)
+      } catch (error) {
+        this.saving = {}
+        const latest = await api.loadLibrary()
+        this.library.settings = { ...latest.settings, ...this.pendingSettings }
+        this.notify()
+        throw error
+      }
+    })
+  }
+
+  async flushBeforeUpdate() {
+    this.remember()
+    await this.save()
   }
 
   updateSettings = (patch: Partial<Settings>) => {
-    const settings = { ...this.settings, ...patch }
-    this.library = { ...this.library, settings }
+    Object.assign(this.pendingSettings, patch)
+    this.library = { ...this.library, settings: { ...this.settings, ...patch } }
     clearTimeout(this.saveTimer)
-    const persist = () => this.enqueue(() => api.saveSettings(settings))
-    if (Object.keys(patch).length === 1 && 'gridWidth' in patch) this.saveTimer = window.setTimeout(persist, 160)
-    else void persist()
+    if (Object.keys(patch).length === 1 && 'gridWidth' in patch) this.saveTimer = window.setTimeout(this.save, 160)
+    else void this.save()
     if (patch.waterfall) this.loadDetails()
     this.notify()
   }
 
   private remember() {
     const folder = this.folder
-    if (folder && this.current && !this.temporary && this.settings.positions[folder] !== this.current.path) {
+    if (!this.viewing && folder && this.current && !this.temporary && this.settings.positions[folder] !== this.current.path) {
       this.updateSettings({ positions: { ...this.settings.positions, [folder]: this.current.path } })
     }
   }
@@ -86,10 +162,10 @@ export class Session {
   private reset(nextClipboard = false) {
     this.interaction++
     this.remember()
-    if (this.clipboard && !nextClipboard) void api.releaseClipboard().catch(this.fail)
     this.cancelScan()
     this.metadataTicket++
     this.files = []
+    this.sourceLoaded = false
     this.items = []
     this.grouped = []
     this.query = freshQuery()
@@ -104,40 +180,40 @@ export class Session {
     this.scanError = ''
     this.index = 0
     this.selected = new Set()
-    this.split.clear()
-    this.anchor = this.returnPath = this.subset = undefined
+    this.invalid = new Set(nextClipboard ? [] : this.library.invalid)
+    this.anchor = this.original = undefined
+    this.subset = false
   }
 
   private update(focus = this.current?.path, fallback = this.index) {
     let items = filterItems(this.grouped, this.query, this.details)
     if (this.quick === 'favorites') items = items.filter(item => item.mark === 'favorite')
     if (this.quick === 'rated') items = items.filter(item => item.stars > 0)
-    if (this.subset) items = items.filter(item => this.subset?.has(item.path) || (item.raw && this.subset?.has(item.raw.path)))
+    const anchor = this.items.find(item => item.path === this.anchor)
+    this.anchor = anchor && items.find(item => sameSelection(anchor, item))?.path
+    this.selected = retainedSelection(this.items.filter(item => this.selected.has(item.path)), items)
     this.items = items
     this.index = locate(items, focus, fallback)
-    const visible = new Set(items.map(item => item.path))
-    this.selected = new Set([...this.selected].filter(path => visible.has(path)))
-    if (this.viewing && !items.length) {
-      this.viewing = false
-      this.subset = undefined
-      this.completed = true
-    }
-    if (this.viewing && !this.subset && this.current) this.selected = new Set([this.current.path])
     if (!this.current?.raw) this.showRaw = false
     this.notify()
   }
 
-  private replace(files: FileEntry[], focus?: string, partial = false) {
+  private replace(files: FileEntry[], focus?: string, partial = false, candidates?: RawCandidate[]) {
     this.metadataTicket++
     this.loadingDetails = false
     this.details = {}
     this.files = files
-    this.grouped = groupFiles(files, this.library.records, this.split)
+    const present = new Set(files.map(file => file.key))
+    this.library.removed = this.library.removed.filter(key => !present.has(key))
+    this.original = undefined
+    this.candidates = candidates
+    this.regroup()
     this.update(focus)
-    if (!this.selected.size && this.current) {
+    if (!this.sourceLoaded && !this.selected.size && this.current) {
       this.selected = new Set([this.current.path])
       this.anchor = this.current.path
     }
+    this.sourceLoaded = true
     if (!partial) this.loadDetails(false)
     this.notify()
   }
@@ -205,12 +281,15 @@ export class Session {
     this.scanError = ''
     this.notify()
     try {
-      const result = await api.scan(folder, this.recursive, ticket)
+      const result = await api.scan(folder, this.recursive, ticket, !this.viewing && !this.files.length && !restore)
       if (ticket !== this.ticket) return
       this.directories = result.directories
-      if (opening && !result.files.some(file => file.key === opening.key)) result.files.unshift(opening)
+      if (opening && !result.files.some(file => file.key === opening.key) && !this.library.removed.includes(opening.key)) {
+        this.scanError = '打开的文件已变化，请重新打开。'
+        return
+      }
       const target = this.current?.path ?? (restore || undefined)
-      this.replace(result.files, target)
+      this.replace(result.files, target, false, result.rawCandidates)
       if (opening && this.current?.raw?.path === opening.path) this.showRaw = true
       if (result.skipped) this.scanError = `有 ${result.skipped} 项不可访问，已跳过。`
     } catch (error) {
@@ -232,19 +311,43 @@ export class Session {
 
   accept = (opened: api.Opened) => {
     if (!opened) return
-    if ('folders' in opened) { this.addRoots(opened.folders); return }
+    if ('folders' in opened) {
+      this.addRoots(opened.folders)
+      void api.showGallery().catch(this.fail)
+      return
+    }
     const first = opened.files[0]
     if (!first) return
-    this.reset(Boolean(opened.clipboard))
-    this.temporary = true
-    this.viewing = true
-    const folder = opened.folder ?? null
-    this.folder = folder
-    if (folder && !this.settings.folders.some(root => inFolder(root, folder))) this.temporaryRoot = folder
-    this.replace(opened.files, first.path)
-    this.showRaw = this.current?.raw?.path === first.path
-    if (this.folder) void this.scanFolder(first)
+    const items = groupFiles(opened.files, this.library.records, this.split)
+    void api.openViewer({ items, index: locate(items, first.path, 0), showRaw: first.isRaw,
+      temporary: true, subset: false, clipboard: !!opened.clipboard, folder: opened.folder, external: opened.external }).catch(this.fail)
     if (opened.skipped) this.fail(`已跳过 ${opened.skipped} 个不可读取的文件。`)
+  }
+
+  startViewer(seed: ViewerSeed) {
+    this.reset(seed.clipboard)
+    this.temporary = seed.temporary
+    this.viewing = true
+    this.subset = seed.subset
+    this.folder = seed.folder ?? null
+    this.original = seed.items
+    this.files = originals(seed.items)
+    this.regroup()
+    this.items = this.grouped
+    const start = seed.items[seed.index]
+    this.go(locate(this.items, start?.path, seed.index))
+    this.showRaw = seed.showRaw && !!this.current?.raw
+    if (this.folder) void this.scanFolder(this.current)
+    this.notify()
+  }
+
+  private regroup() {
+    if (!this.original) {
+      const candidates = this.invalid.size ? this.candidates?.filter(pair => !this.invalid.has(pair.primary) && !this.invalid.has(pair.key)) : this.candidates
+      this.grouped = groupFiles(this.files, this.library.records, this.split, candidates)
+      return
+    }
+    this.grouped = viewerItems(this.original, this.library.records, this.split, this.invalid, new Set(this.library.removed))
   }
 
   chooseFiles = () => { void api.choose('file').then(this.accept).catch(this.fail) }
@@ -266,7 +369,7 @@ export class Session {
     const keep = (folder: string) => folders.some(root => inFolder(root, folder))
     const reset = this.folder && !this.temporary && (path === this.folder || !keep(this.folder))
     if (reset) this.reset()
-    this.updateSettings({folders, lastFolder: this.settings.lastFolder && keep(this.settings.lastFolder) ? this.settings.lastFolder : folders[0],
+    this.updateSettings({folders, lastFolder: this.settings.lastFolder && keep(this.settings.lastFolder) ? this.settings.lastFolder : folders[0] ?? null,
       positions: Object.fromEntries(Object.entries(this.settings.positions).filter(([folder]) => keep(folder))),
       recursiveFolders: this.settings.recursiveFolders.filter(keep)})
     if (reset) this.restore()
@@ -293,7 +396,7 @@ export class Session {
     this.scanning = true
     this.notify()
     try {
-      const result = await api.collection(quick)
+      const result = await api.collection(quick, ticket)
       if (ticket !== this.ticket) return
       this.scanError = result.skipped ? `${result.skipped} 个原件已离线或发生变更。` : ''
       this.replace(result.files, this.current?.path)
@@ -336,20 +439,40 @@ export class Session {
     this.notify()
   }
 
+  rememberSelection = () => {
+    const focus = this.current?.key
+    const selected = this.actionItems
+    const anchor = this.items.find(item => item.path === this.anchor)
+    return () => {
+      const next = this.items.findIndex(item => item.key === focus)
+      if (next >= 0) this.index = next
+      this.selected = retainedSelection(selected, this.items)
+      this.anchor = anchor && this.items.find(item => sameSelection(anchor, item))?.path
+      this.notify()
+    }
+  }
+
+  setMarqueeSelection = (hits: number[], base: Set<string>, finish: boolean) => {
+    this.interaction++
+    const selected = new Set(base)
+    for (const index of hits) selected.add(this.items[index].path)
+    this.selected = selected
+    if (finish && hits.length) {
+      this.index = hits[0]
+      this.anchor = this.items[this.index].path
+    }
+    this.notify()
+  }
+
   clear = () => { this.interaction++; this.selected = new Set(); this.anchor = undefined; this.notify() }
   selectAll = () => { this.interaction++; this.selected = new Set(this.items.map(item => item.path)); this.notify() }
 
-  open = (index?: number) => {
-    if (!this.items.length) return
-    if (index === undefined && this.selected.size > 1) {
-      this.returnPath = this.current.path
-      this.subset = new Set(this.selected)
-      this.update(this.current.path)
-    } else if (index === undefined && this.selected.size === 1) {
-      index = locate(this.items, this.selected.values().next().value, this.index)
-    }
-    this.viewing = true
-    this.go(index ?? this.index)
+  open = (index?: number, raw = false) => {
+    const subset = index === undefined && this.selected.size > 1
+    const items = subset ? this.actionItems : this.items
+    if (!items.length) return
+    const start = subset ? 0 : index ?? locate(items, this.selected.values().next().value, this.index)
+    void api.openViewer({ items, index: start, showRaw: raw, subset, temporary: this.temporary, clipboard: false }).catch(this.fail)
   }
 
   go = (index: number) => {
@@ -357,46 +480,28 @@ export class Session {
     this.interaction++
     this.index = index
     this.showRaw = false
-    if (!this.subset) this.selected = new Set([this.current.path])
     if (!this.temporary && this.settings.historyEnabled) {
       const files = originals([this.current])
       void this.enqueue(async () => {
-        const { library } = await api.recordChange('visit', files)
-        this.library = { ...this.library, recent: library.recent }
+        const { change } = await api.recordChange('visit', files)
+        await this.receive(change)
       })
     }
     this.remember()
     this.notify()
   }
 
-  back = () => {
-    this.interaction++
-    if (this.clipboard) { this.reset(); this.restore(); return }
-    this.viewing = this.showRaw = false
-    this.subset = undefined
-    this.update(this.returnPath ?? this.current?.path)
-    this.returnPath = undefined
-    this.anchor = this.current?.path
-    this.remember()
-  }
+  back = () => { void api.showGallery().catch(this.fail) }
 
   toggleRaw = () => { this.interaction++; this.showRaw = !this.showRaw; this.notify() }
   togglePair = () => {
     const current = this.current
     if (!current) return
     this.interaction++
-    if (current.raw) {
-      this.split.add(current.path)
-      this.split.add(current.raw.path)
-      if (this.subset) this.subset.add(current.raw.path)
-    } else {
-      const stem = current.path.slice(0, current.path.lastIndexOf('.'))
-      for (const path of this.split) if (path.slice(0, path.lastIndexOf('.')) === stem) this.split.delete(path)
-    }
-    this.grouped = groupFiles(this.files, this.library.records, this.split)
-    this.update(this.showRaw ? current.raw?.path : current.path)
-    if (!this.viewing && this.current) this.select(this.index, false, false)
-    this.loadDetails(false)
+    const other = current.raw ?? current.separated
+    if (!other) return
+    const [jpg, raw] = current.isRaw ? [other, current] : [current, other]
+    void this.enqueue(() => api.setPairState(jpg, raw, !!current.raw))
   }
 
   copy = (mode?: 'image' | 'paths' | 'originals') => {
@@ -420,20 +525,18 @@ export class Session {
     const interaction = this.interaction
     const pairs = items.flatMap(item => item.raw ? [[item.key, item.raw.key]] : [])
     void this.enqueue(async () => {
-      const { library, focus } = await api.recordChange(action, originals(items), patch, pairs)
-      this.library = { ...library, settings: this.settings }
-      this.grouped = groupFiles(this.files, library.records, this.split)
-      if (ticket !== this.ticket || interaction !== this.interaction) { this.update(); return }
+      const { change, target: undone } = await api.recordChange(action, originals(items), patch, pairs)
+      await this.receive(change)
+      if (ticket !== this.ticket || interaction !== this.interaction) return
       if (action === 'forget' && this.quick === 'recent') { this.refresh(); return }
-      if (action === 'undo') this.completed = false
-      const resume = focus && this.grouped.some(item => item.path === focus || item.raw?.path === focus) && (!this.subset || this.subset.has(focus))
-      const wasViewing = this.viewing
-      this.update(resume ? focus : this.current?.path)
-      if (action === 'undo' && this.quick && !this.viewing) { this.refresh(); return }
-      if (wasViewing && !this.viewing && this.subset === undefined) { this.update(); return }
-      if (this.viewing && ticket === this.ticket && patch.mark && patch.mark !== 'none' && this.settings.autoAdvance && target === this.current?.path) this.go(this.index + 1)
-      else if (this.viewing && target !== this.current?.path) this.showRaw = false
-      if (resume && !this.subset && this.current && (this.current.path === focus || this.current.raw?.path === focus)) this.selected = new Set([this.current.path])
+      if (undone) {
+        const [key, path] = undone
+        const index = this.items.findIndex(item => item.key === key || item.raw?.key === key)
+        if (index < 0) this.fail(`已撤销 ${path.split(/[\\/]/).pop()} 的标记`)
+        else if (this.viewing) this.go(index)
+        else this.select(index, false, false)
+      }
+      if (this.viewing && patch.mark && patch.mark !== 'none' && this.settings.autoAdvance && target === this.current?.path) this.go(this.index + 1)
       this.notify()
     })
   }

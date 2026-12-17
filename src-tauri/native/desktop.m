@@ -27,12 +27,22 @@ void mpic_apply_material(void *view) {
                      inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
+static void on_close(NSWindow *window, void (^cleanup)(void)) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block id token = [center addObserverForName:NSWindowWillCloseNotification object:window queue:nil usingBlock:^(__unused NSNotification *note) {
+        cleanup();
+        [NSNotificationCenter.defaultCenter removeObserver:token];
+        token = nil;
+    }];
+}
+
 void mpic_watch_material(void *view) {
     __weak WKWebView *target = (__bridge WKWebView *)view;
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+    id token = [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification) {
             mpic_apply_material((__bridge void *)target);
         }];
+    on_close(target.window, ^{ [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token]; });
 }
 
 void mpic_trackpad(void *view) {
@@ -41,7 +51,7 @@ void mpic_trackpad(void *view) {
     __block NSPoint start;
     __block BOOL tracking = NO, fired = NO, lastTrackpad = NO;
     __block NSTimeInterval lastScroll = 0;
-    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskGesture | NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *event) {
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskGesture | NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *event) {
         WKWebView *web = target;
         if (!web.window.isKeyWindow || (event.window && event.window != web.window)) return event;
         if (event.type == NSEventTypeScrollWheel) {
@@ -90,6 +100,7 @@ void mpic_trackpad(void *view) {
                          inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
         return event;
     }];
+    on_close(target.window, ^{ [NSEvent removeMonitor:monitor]; });
 }
 
 bool mpic_volume(const char *path, unsigned char *uuid) {
@@ -146,5 +157,34 @@ bool mpic_drag(const char *paths) {
             [view beginDraggingSessionWithItems:items event:event source:source];
             return true;
         } @catch (NSException *exception) { return false; }
+    }
+}
+
+int mpic_trash(const char *path, bool restore, char *message, size_t size) {
+    @autoreleasepool {
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        NSError *error = nil;
+        NSNumber *local = nil, *readOnly = nil;
+        NSURL *destination = nil;
+        BOOL allowed = [file getResourceValue:&local forKey:NSURLVolumeIsLocalKey error:&error]
+            && local.boolValue
+            && [file getResourceValue:&readOnly forKey:NSURLVolumeIsReadOnlyKey error:&error]
+            && readOnly && !readOnly.boolValue
+            && [manager isDeletableFileAtPath:file.path];
+        BOOL ok = allowed && [manager trashItemAtURL:file resultingItemURL:&destination error:&error];
+        if (ok && !destination) return 3;
+        if (ok && restore) {
+            // Only the opt-in test supplies a fresh sample for a round trip.
+            ok = destination && [manager fileExistsAtPath:destination.path]
+                && ![manager fileExistsAtPath:file.path]
+                && [manager moveItemAtURL:destination toURL:file error:&error];
+        }
+        if (!ok) {
+            NSString *reason = error.localizedDescription ?: @"位置不支持废纸篓或没有权限";
+            snprintf(message, size, "%s", reason.UTF8String);
+        }
+        if (!allowed) return 1;
+        return ok ? 0 : 2;
     }
 }

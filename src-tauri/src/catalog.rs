@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
-pub const RAW: &[&str] = &["dng", "arw", "cr2", "cr3", "nef", "raf", "rw2"];
+pub const RAW: &[&str] = &[
+    "dng", "arw", "cr2", "cr3", "nef", "raf", "rw2", "raw", "orf", "pef", "nrw", "srw",
+];
 pub const VIDEO: &[&str] = &["mp4", "mpg4", "mov", "qt", "m4v"];
 pub const IMAGE: &[&str] = &[
     "jpg", "jpeg", "jpe", "png", "gif", "tif", "tiff", "bmp", "dib", "webp", "heic", "heif", "hif",
@@ -95,7 +97,7 @@ pub fn entry(path: &Path) -> Result<FileEntry, String> {
         return Err("请选择支持的图片或视频。".into());
     }
     let meta = fs::symlink_metadata(path).map_err(|error| format!("无法读取文件：{error}"))?;
-    if !meta.is_file() {
+    if !meta.is_file() || link(&meta) {
         return Err("请打开普通媒体文件。".into());
     }
     let modified = nanos(meta.modified());
@@ -128,12 +130,26 @@ pub fn supported(path: &Path) -> bool {
         .any(|formats| formats.contains(&suffix.as_str()))
 }
 
+pub fn link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return meta.file_attributes() & 0x400 != 0;
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
 fn visible(item: &walkdir::DirEntry) -> bool {
     if item.depth() == 0 {
         return true;
     }
     let name = item.file_name().to_string_lossy();
     if name.starts_with('.') || item.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    if item.metadata().map_or(true, |meta| link(&meta)) {
         return false;
     }
     !(item.file_type().is_dir()
@@ -172,8 +188,21 @@ pub fn children(root: &Path) -> Result<Vec<String>, String> {
     Ok(result)
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawCandidate {
+    pub primary: String,
+    pub directory: PathBuf,
+    pub level: u8,
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileEntry>,
+}
+
 #[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Scan {
+    pub raw_candidates: Vec<RawCandidate>,
     pub files: Vec<FileEntry>,
     pub directories: Vec<String>,
     pub skipped: usize,
@@ -236,10 +265,146 @@ pub fn scan(
         }
     }
     order(&mut result.files);
+    result.raw_candidates = candidates(&result.files, epoch, ticket)?;
     result
         .directories
         .sort_by(|left, right| natord::compare_ignore_case(left, right));
     Ok(result)
+}
+
+fn raw_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| RAW.contains(&name.to_ascii_lowercase().as_str()))
+}
+
+#[derive(Default)]
+struct DirectoryIndex {
+    folders: Vec<PathBuf>,
+    raw: HashMap<String, Vec<PathBuf>>,
+}
+
+// Cache names only. Do not open or grant unrelated files in sibling folders.
+fn index(folder: &Path, epoch: &AtomicU64, ticket: u64) -> Option<DirectoryIndex> {
+    let mut result = DirectoryIndex::default();
+    for child in fs::read_dir(folder).ok()? {
+        if epoch.load(Ordering::Relaxed) != ticket {
+            return None;
+        }
+        let child = child.ok()?;
+        let path = child.path();
+        if child.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if raw_name(&child.file_name()) {
+            let meta = path.symlink_metadata().ok()?;
+            if meta.is_dir() && !link(&meta) && path.canonicalize().ok()? == path {
+                result.folders.push(path);
+            }
+        } else if path.extension().is_some_and(raw_name) {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                result.raw.entry(stem.to_owned()).or_default().push(path);
+            }
+        }
+    }
+    Some(result)
+}
+
+fn candidates(
+    files: &[FileEntry],
+    epoch: &AtomicU64,
+    ticket: u64,
+) -> Result<Vec<RawCandidate>, String> {
+    let visible: HashMap<_, _> = files.iter().map(|f| (&f.key, f)).collect();
+    let mut cache = HashMap::new();
+    let mut matches = Vec::new();
+    let mut claims = HashMap::new();
+    for jpg in files {
+        if epoch.load(Ordering::Relaxed) != ticket {
+            return Err("扫描已停止".into());
+        }
+        let path = Path::new(&jpg.path);
+        if !matches!(
+            path.extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str(),
+            "jpg" | "jpeg" | "jpe"
+        ) {
+            continue;
+        }
+        let Some(dir) = path.parent() else { continue };
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        for level in 1..=3 {
+            let folders = if level == 1 {
+                vec![dir.to_path_buf()]
+            } else {
+                let Some(base) = (if level == 2 { Some(dir) } else { dir.parent() }) else {
+                    break;
+                };
+                let Some(list) = cache
+                    .entry(base.to_owned())
+                    .or_insert_with(|| index(base, epoch, ticket))
+                else {
+                    break;
+                };
+                list.folders.iter().filter(|p| *p != dir).cloned().collect()
+            };
+            let mut found = HashMap::new();
+            let mut unknown = false;
+            for folder in folders {
+                let Some(list) = cache
+                    .entry(folder.clone())
+                    .or_insert_with(|| index(&folder, epoch, ticket))
+                else {
+                    unknown = true;
+                    break;
+                };
+                for candidate in list.raw.get(stem).into_iter().flatten() {
+                    let Ok(meta) = candidate.symlink_metadata() else {
+                        unknown = true;
+                        break;
+                    };
+                    if link(&meta) || !meta.is_file() {
+                        continue;
+                    }
+                    let Ok(file) = entry(candidate) else {
+                        unknown = true;
+                        break;
+                    };
+                    if candidate.canonicalize().as_ref().ok() != Some(candidate) {
+                        unknown = true;
+                        break;
+                    }
+                    found.insert(file.key.clone(), file);
+                }
+            }
+            if unknown || found.len() > 1 {
+                break;
+            }
+            if let Some((key, raw)) = found.into_iter().next() {
+                if visible.get(&key).is_some_and(|file| **file != raw) {
+                    break;
+                }
+                *claims.entry(key.clone()).or_insert(0) += 1;
+                matches.push(RawCandidate {
+                    primary: jpg.key.clone(),
+                    directory: dir.to_owned(),
+                    level,
+                    file: (!visible.contains_key(&key)).then_some(raw),
+                    key,
+                });
+                break;
+            }
+        }
+    }
+    if epoch.load(Ordering::Relaxed) != ticket {
+        return Err("扫描已停止".into());
+    }
+    matches.retain(|index| claims[&index.key] == 1);
+    Ok(matches)
 }
 
 pub fn explicit(paths: Vec<PathBuf>) -> Scan {
@@ -258,6 +423,48 @@ pub fn explicit(paths: Vec<PathBuf>) -> Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_priority_conflict_and_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        for folder in ["jpg", "raw", "ARW", "备份", "jpg/NeF"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for name in ["jpg/A.jpg", "raw/A.ARW", "raw/other.orf", "备份/A.raw"] {
+            fs::write(root.join(name), [1]).unwrap();
+        }
+        let epoch = AtomicU64::new(1);
+        let flat = || scan(&root.join("jpg"), false, &epoch, 1, |_| ()).unwrap();
+        let result = flat();
+        assert_eq!(result.files.len(), 1);
+        let raw = &result.raw_candidates[0];
+        assert_eq!(raw.level, 3);
+        let access = crate::access::Access::default();
+        access.allow_files(std::slice::from_ref(raw.file.as_ref().unwrap()));
+        assert!(access.directory(&root.join("raw")).is_err());
+        assert!(!access.contains(root.join("raw/other.orf").to_str().unwrap()));
+        fs::write(root.join("A.jpg"), [1]).unwrap();
+        assert!(scan(&root, true, &epoch, 1, |_| ())
+            .unwrap()
+            .raw_candidates
+            .is_empty());
+        fs::write(root.join("ARW/A.raw"), [1]).unwrap();
+        assert!(flat().raw_candidates.is_empty());
+        fs::write(root.join("jpg/NeF/A.NRW"), [1]).unwrap();
+        assert_eq!(flat().raw_candidates[0].level, 2);
+        fs::write(root.join("jpg/A.PEF"), [1]).unwrap();
+        assert_eq!(flat().raw_candidates[0].level, 1);
+        assert!(flat().raw_candidates[0].file.is_none());
+        fs::write(root.join("jpg/A.srw"), [1]).unwrap();
+        assert!(flat().raw_candidates.is_empty());
+        assert!(scan(&root.join("raw"), false, &epoch, 1, |_| ())
+            .unwrap()
+            .raw_candidates
+            .is_empty());
+        epoch.store(2, Ordering::Relaxed);
+        assert!(candidates(&result.files, &epoch, 1).is_err());
+    }
 
     #[test]
     fn scope_order_recursion_identity_cancellation() {

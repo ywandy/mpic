@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode, RefObject } from 'react'
 import { Check, Folder, Heart, ImageOff, Play, Star, X } from 'lucide-react'
+import { edgeSpeed, hitIndices, rectangle, type Rect } from './marquee'
 import { mediaURL, startDrag } from './bridge'
 import { folderName } from './GallerySidebar'
 import type { GalleryProps, MediaItem } from './types'
@@ -122,6 +123,14 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
   useEffect(() => {
     if (folderIndex === -1) setFolder(undefined)
   }, [folderIndex])
+  const single = useRef<{ key: string; restore: () => void; scroll: number } | null>(null)
+  const suppressScroll = useRef(false)
+  const suppressClick = useRef(false)
+  const [box, setBox] = useState<Rect>()
+  const drag = useRef<{
+    id: number; x: number; y: number; clientX: number; clientY: number; active: boolean
+    frame: number; base: Set<string>; restore: () => void; folder?: string
+  } | null>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const id = useId()
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -145,6 +154,10 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
   const current = layout.tiles[cursor]
   useLayoutEffect(() => {
     const element = viewport.current!
+    if (drag.current || suppressScroll.current) {
+      suppressScroll.current = false
+      return
+    }
     if (!current || !size.height) return
     const start = current.top - padding
     const end = current.top + current.height + caption + padding - size.height
@@ -154,7 +167,8 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
     }
   }, [cursor, current?.top, current?.height, size.height])
 
-  function selectTile(position: number, extend = false, toggle = false) {
+  function selectTile(position: number, extend = false, toggle = false, clicked = false) {
+    suppressScroll.current = clicked
     viewport.current?.focus({ preventScroll: true })
     setFolder(directories[position])
     if (position < folderCount) gallery.clear()
@@ -166,7 +180,76 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
     gallery.clear()
   }
 
+  function start(event: React.PointerEvent<HTMLDivElement>) {
+    suppressClick.current = false
+    if (event.button !== 0 || drag.current || !items.length || !(event.target as Element).matches('.mg-viewport,.mg-content')) return
+    const element = event.currentTarget
+    const bounds = element.getBoundingClientRect()
+    if (event.clientX - bounds.left >= element.clientWidth) return
+    element.focus({ preventScroll: true })
+    if (event.isTrusted) element.setPointerCapture(event.pointerId)
+    drag.current = {
+      id: event.pointerId, x: event.clientX - bounds.left + element.scrollLeft, y: event.clientY - bounds.top + element.scrollTop,
+      clientX: event.clientX, clientY: event.clientY, active: false, frame: 0, folder,
+      base: event.metaKey || event.ctrlKey || event.shiftKey ? selected : new Set(), restore: gallery.rememberSelection(),
+    }
+  }
+
+  function draw(finish = false) {
+    const state = drag.current, element = viewport.current
+    if (!state || !element || !state.active) return
+    cancelAnimationFrame(state.frame)
+    const bounds = element.getBoundingClientRect()
+    const y = state.clientY - bounds.top
+    const speed = finish ? 0 : edgeSpeed(y, element.clientHeight)
+    const previous = element.scrollTop
+    if (speed) element.scrollTop += speed
+    const rect = rectangle(state.x, state.y,
+      Math.min(element.clientWidth, Math.max(0, state.clientX - bounds.left)) + element.scrollLeft,
+      Math.max(0, Math.min(element.scrollHeight, y + element.scrollTop)))
+    if (!finish) setBox(rect)
+    gallery.setMarqueeSelection(hitIndices(layout.tiles, layout.width, caption, folderCount, rect), state.base, finish)
+    if (speed && previous !== element.scrollTop) state.frame = requestAnimationFrame(() => draw())
+  }
+
+  function move(event: React.PointerEvent<HTMLDivElement>) {
+    const state = drag.current
+    if (!state || state.id !== event.pointerId) return
+    if (!state.active && Math.hypot(state.clientX - event.clientX, state.clientY - event.clientY) <= 4) return
+    state.active = true
+    state.clientX = event.clientX
+    state.clientY = event.clientY
+    setFolder(undefined)
+    draw()
+  }
+
+  function end(cancel: boolean) {
+    const state = drag.current
+    if (!state) return
+    cancelAnimationFrame(state.frame)
+    if (state.active) {
+      suppressClick.current = true
+      suppressScroll.current = true
+      if (cancel) { state.restore(); setFolder(state.folder) }
+      else draw(true)
+      setBox(undefined)
+    }
+    drag.current = null
+    if (viewport.current?.hasPointerCapture(state.id)) viewport.current.releasePointerCapture(state.id)
+  }
+
+  useLayoutEffect(() => {
+    const cancel = () => end(true)
+    window.addEventListener('blur', cancel)
+    return () => { window.removeEventListener('blur', cancel); cancel() }
+  }, [layout, items, size.height])
+
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    if (drag.current && event.key === 'Escape') {
+      event.preventDefault()
+      end(true)
+      return
+    }
     const root = viewport.current?.closest('.mpic-gallery')
     const target = event.target
     if (!root || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey ||
@@ -200,14 +283,19 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
   const visible = size.width ? visibleTiles(layout.lanes, scroll, size.height) : []
   return <div ref={viewport} className="mg-viewport" tabIndex={0} role="listbox" aria-label="图库"
     aria-multiselectable="true" aria-activedescendant={visible.some(tile => tile.index === cursor) ? `${id}-${cursor}` : undefined}
+    onPointerDown={start} onPointerMove={move}
+    onPointerUp={event => { if (drag.current?.id === event.pointerId) { move(event); end(false) } }}
+    onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)}
     onScroll={event => setScroll(event.currentTarget.scrollTop)}
     onClick={event => {
+      if (suppressClick.current) { suppressClick.current = false; return }
       if (event.target === event.currentTarget || (event.target as Element).classList.contains('mg-content')) {
         viewport.current?.focus({ preventScroll: true })
         clearSelection()
       }
     }}>
     {count === 0 ? children : <div className="mg-content" style={{ height: layout.height }}>
+      {box && <div aria-hidden="true" className="mg-marquee" style={box} />}
       {visible.map(tile => {
         const attributes = {
           id: `${id}-${tile.index}`, role: 'option', 'aria-current': tile.index === cursor,
@@ -235,10 +323,22 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
           aria-label={label} aria-selected={active} title={file.name} draggable
           onClick={event => {
             const toggle = !!(event.target as Element).closest('[data-toggle]')
-            if (event.detail < 2) selectTile(tile.index, event.shiftKey, toggle || event.metaKey || event.ctrlKey)
+            if (event.detail >= 2) return
+            single.current = event.detail && !toggle ? {
+              key: file.key, restore: gallery.rememberSelection(), scroll: viewport.current!.scrollTop,
+            } : null
+            selectTile(tile.index, event.shiftKey, toggle || event.metaKey || event.ctrlKey, true)
           }}
           onDoubleClick={event => {
-            if (!(event.target as Element).closest('[data-toggle]')) gallery.open(fileIndex)
+            if ((event.target as Element).closest('[data-toggle]')) return
+            const first = single.current
+            if (first?.key === file.key) {
+              suppressScroll.current = true
+              first.restore()
+              viewport.current!.scrollTop = first.scroll
+            }
+            single.current = null
+            gallery.open(fileIndex)
           }}
           onContextMenu={event => {
             event.preventDefault()

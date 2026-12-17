@@ -139,3 +139,15 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, *::backdrop { animation: none !important; transition: none !important; }
 }
+
+.preferences.trash-dialog { width: min(560px, 90vw); max-height: 90vh; }
+.trash-dialog[open] { display: flex; flex-direction: column; }
+.trash-dialog .trash-list { overflow: auto; max-height: 50vh; padding: 0 12px 0 0; user-select: text; }
+.trash-dialog ul { list-style: none; padding: 0; margin: 0; }
+.trash-dialog h3 { color: var(--text); font-size: 13px; margin: 12px 0 2px; }
+.trash-dialog li { padding: 7px 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.trash-dialog li div { color: var(--muted); font-size: 12px; }
+.trash-dialog li em { margin-left: 10px; font-style: normal; color: var(--gold); }
+.trash-dialog footer { justify-content: flex-end; }
+.trash-dialog .trash-confirm { background: #b42331; color: white; }
+.trash-dialog button:focus { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -19,3 +19,17 @@ void mpic_test_folder_drop(void *view) {
     [target performDragOperation:(id<NSDraggingInfo>)drop];
     [drop.draggingPasteboard releaseGlobally];
 }
+
+#import <WebKit/WebKit.h>
+
+void mpic_test_snapshot(void *view, const char *name) {
+    NSString *output = NSProcessInfo.processInfo.environment[@"MPIC_TEST_SCREENSHOTS"];
+    if (!output.length) return;
+    NSString *path = [output stringByAppendingPathComponent:[NSString stringWithUTF8String:name]];
+    WKWebView *web = (__bridge WKWebView *)view;
+    [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *error) {
+        if (!image || error) return;
+        NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+    }];
+}

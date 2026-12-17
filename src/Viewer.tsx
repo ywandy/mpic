@@ -1,3 +1,4 @@
+import { bin } from './TrashDialog'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import {
@@ -148,6 +149,7 @@ function MenuActions({ props, file, rating }: { props: ViewerProps; file: FileEn
       {item.raw && <button onClick={() => props.copy('originals')}>复制全部原件</button>}
       <button onClick={() => reveal(file)}>在 Finder 中显示</button>
     </>}
+    {!clipboard && <button onClick={props.trash}>移到{bin}…</button>}
     <button onClick={props.exportFiles}><Share size={14} />{clipboard ? '另存副本…' : '导出副本…'}<kbd>⌘E</kbd></button>
   </>
 }
@@ -227,7 +229,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     else if (!movie && event.metaKey && key === '0') action = photo.fit
     else if (!movie && event.metaKey && key === '2') action = () => photo.actual()
     else if (!movie && ['+', '=', '-', '−'].includes(key)) action = () => photo.scale(key === '+' || key === '=' ? 1.25 : 0.8)
-    else if (!event.metaKey && key === 'escape') action = menu ? closeMenu : immersive ? () => setImmersive(false) : props.back
+    else if (!event.metaKey && key === 'escape') action = menu ? closeMenu : immersive ? () => setImmersive(false) : props.close
     else if (!event.metaKey && key === 'f') action = () => setImmersive(!immersive)
     else if (!event.metaKey && !movie && key === 'z') action = () => photo.peek(true)
     else if (!event.metaKey && movie && key === ' ' && !(event.target instanceof HTMLButtonElement)) action = () => {

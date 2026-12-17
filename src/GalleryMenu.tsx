@@ -1,3 +1,4 @@
+import { bin } from './TrashDialog'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Folder, Star } from 'lucide-react'
 import { reveal } from './bridge'
@@ -99,7 +100,8 @@ function Commands({ menu, gallery, close }: MenuProps) {
   const file = items.find(item => path ? item.path === path : selected.has(item.path))
   if (!file || !selected.has(file.path)) return null
   return <>
-    {kind === 'item' && <><button onClick={() => gallery.open()}>打开</button><hr /></>}
+    {kind === 'item' && <><button onClick={() => gallery.open()}>打开</button>
+      {selected.size === 1 && file.raw && <button onClick={() => gallery.open(undefined, true)}>打开 RAW</button>}<hr /></>}
     <button onClick={() => gallery.mark('favorite')}>收藏</button>
     <button onClick={() => gallery.mark('rejected')}>标记淘汰</button>
     <button onClick={() => gallery.mark('none')}>清除标记</button>
@@ -114,6 +116,7 @@ function Commands({ menu, gallery, close }: MenuProps) {
     <button onClick={() => gallery.copy()}>复制</button>
     <button onClick={() => gallery.copy('originals')}>复制全部原件</button>
     <button onClick={gallery.exportFiles}>导出副本…</button>
+    {kind === 'item' && <button onClick={gallery.trash}>移到{bin}…</button>}
     <button onClick={() => reveal(file)}>在 Finder 中显示</button>
     {gallery.quick === 'recent' && <button onClick={() => gallery.forgetRecent(file.path)}>从最近浏览中移除此项</button>}
   </>

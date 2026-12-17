@@ -9,12 +9,34 @@ export interface FileEntry {
   modified: number
 }
 
+export interface RawCandidate {
+  primary: string
+  key: string
+  file?: FileEntry
+  level: number
+  directory: string
+}
+
 export type Mark = 'none' | 'favorite' | 'rejected'
 export interface PhotoRecord { path: string; mark: Mark; stars: number }
 export interface MediaItem extends FileEntry {
   raw?: FileEntry
+  rawOutside?: boolean
+  confirmed?: boolean
+  separated?: FileEntry
   mark: Mark
   stars: number
+}
+
+export interface ViewerSeed {
+  items: MediaItem[]
+  index: number
+  showRaw: boolean
+  subset: boolean
+  temporary: boolean
+  clipboard: boolean
+  folder?: string
+  external?: string
 }
 
 export interface MediaInfo {
@@ -43,7 +65,23 @@ export interface Settings {
   historyEnabled: boolean
 }
 
+export interface LibraryChange {
+  revision: number
+  origin: string
+  records?: Record<string, PhotoRecord | null>
+  recent?: Library['recent']
+  canUndo?: boolean
+  settings?: Settings
+  split?: string[]
+  invalid?: string[]
+  removed?: string[]
+}
+
 export interface Library {
+  revision: number
+  split: string[]
+  removed: string[]
+  invalid?: string[]
   settings: Settings
   records: Record<string, PhotoRecord>
   recent: { path: string; key: string; rawPath?: string; rawKey?: string }[]
@@ -74,6 +112,7 @@ interface Actions {
   rate: (stars: number) => void
   undo: () => void
   exportFiles: () => void
+  trash: () => void
   copy: (mode?: 'image' | 'paths' | 'originals') => void
   togglePair: () => void
   canUnpair: boolean
@@ -86,6 +125,7 @@ export interface ViewerProps extends Actions {
   toggleRaw: () => void
   go: (index: number) => void
   back: () => void
+  close: () => void
   clipboard: boolean
   subset: boolean
 }
@@ -98,9 +138,11 @@ export interface GalleryProps extends Actions {
   quick: Quick | null
   selected: Set<string>
   select: (index: number, extend: boolean, toggle: boolean) => void
+  rememberSelection: () => () => void
+  setMarqueeSelection: (hits: number[], base: Set<string>, finish: boolean) => void
   clear: () => void
   selectAll: () => void
-  open: (index?: number) => void
+  open: (index?: number, raw?: boolean) => void
   browse: (path: string) => void
   browseQuick: (quick: Quick) => void
   addFolder: (path?: string) => void

@@ -1,4 +1,4 @@
-import type { FileEntry, Library, MediaInfo, MediaItem, Query } from './types'
+import type { FileEntry, Library, MediaInfo, MediaItem, Query, RawCandidate } from './types'
 
 export function freshQuery(): Query {
   return { text: '', kind: 'all', mark: 'all', stars: 0, cameras: [], lenses: [], dates: [], sort: 'default', descending: false }
@@ -6,33 +6,55 @@ export function freshQuery(): Query {
 
 const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
-export function groupFiles(files: FileEntry[], records: Library['records'], split: Set<string>): MediaItem[] {
+// Only a completed scan has a full, collision-checked candidate list.
+// A partial source may display a local pair, but can never confirm it.
+function localPairs(files: FileEntry[]): RawCandidate[] {
   const groups = new Map<string, FileEntry[]>()
   for (const file of files) {
-    if (!file.isRaw && !/\.jpe?g$|\.jpe$/i.test(file.name)) continue
+    if (!file.isRaw && !/\.jp(?:eg?|g)$/i.test(file.name)) continue
     const stem = file.path.slice(0, file.path.lastIndexOf('.'))
     const group = groups.get(stem)
     if (group) group.push(file)
     else groups.set(stem, [file])
   }
-  const pairs = new Map<string, [FileEntry, FileEntry]>()
+  const pairs: RawCandidate[] = []
   for (const group of groups.values()) {
     if (group.length !== 2 || group[0].isRaw === group[1].isRaw) continue
     const [primary, raw] = group[0].isRaw ? [group[1], group[0]] : group
-    if (split.has(primary.path) || split.has(raw.path)) continue
+    pairs.push({ primary: primary.key, key: raw.key, directory: primary.path.slice(0, -primary.name.length), level: 1 })
+  }
+  return pairs
+}
+
+export function groupFiles(files: FileEntry[], records: Library['records'], split: Set<string>, context?: RawCandidate[]): MediaItem[] {
+  const source = new Map(files.map(file => [file.key, file]))
+  const pairs = new Map<string, MediaItem>()
+  const separated = new Map<string, FileEntry>()
+  for (const candidate of context ?? localPairs(files)) {
+    const primary = source.get(candidate.primary)
+    const raw = candidate.file ?? source.get(candidate.key)
+    if (!primary || !raw) continue
     const left = records[primary.key], right = records[raw.key]
     if (left && right && (left.mark !== right.mark || left.stars !== right.stars)) continue
-    pairs.set(primary.path, [primary, raw])
-    pairs.set(raw.path, [primary, raw])
+    if (split.has(primary.key) || split.has(raw.key)) {
+      separated.set(primary.key, raw)
+      separated.set(raw.key, primary)
+      continue
+    }
+    const record = left ?? right
+    const item = { ...primary, raw, confirmed: !!context, rawOutside: !source.has(raw.key),
+      mark: record?.mark ?? 'none', stars: record?.stars ?? 0 }
+    pairs.set(primary.key, item)
+    pairs.set(raw.key, item)
   }
   const seen = new Set<string>()
   const items: MediaItem[] = []
   for (const file of files) {
-    const [primary, raw] = pairs.get(file.path) ?? [file]
-    if (seen.has(primary.path)) continue
-    seen.add(primary.path)
-    const record = records[primary.key] ?? (raw && records[raw.key])
-    items.push({ ...primary, raw, mark: record?.mark ?? 'none', stars: record?.stars ?? 0 })
+    const pair = pairs.get(file.key)
+    if (pair && seen.has(pair.key)) continue
+    const record = records[file.key]
+    if (pair) seen.add(pair.key)
+    items.push(pair ?? { ...file, confirmed: !!context && separated.has(file.key), rawOutside: !!context && separated.has(file.key) && !source.has(separated.get(file.key)!.key), separated: separated.get(file.key), mark: record?.mark ?? 'none', stars: record?.stars ?? 0 })
   }
   return items
 }
@@ -77,7 +99,46 @@ export function locate(items: MediaItem[], path: string | undefined, fallback: n
   return index >= 0 ? index : Math.max(0, Math.min(fallback, items.length - 1))
 }
 
+export function sameSelection(previous: MediaItem | undefined, next: MediaItem) {
+  return previous?.key === next.key && previous.version === next.version
+    && previous.raw?.key === next.raw?.key && previous.raw?.version === next.raw?.version
+    && previous.separated?.key === next.separated?.key && previous.separated?.version === next.separated?.version
+}
+
+export function retainedSelection(previous: MediaItem[], next: MediaItem[]) {
+  const byKey = new Map(previous.map(item => [item.key, item]))
+  return new Set(next.filter(item => sameSelection(byKey.get(item.key), item)).map(item => item.path))
+}
+
 export function selectRange(items: MediaItem[], anchor: string | undefined, index: number) {
   const start = locate(items, anchor, index)
   return new Set(items.slice(Math.min(start, index), Math.max(start, index) + 1).map(item => item.path))
+}
+
+export function viewerItems(original: MediaItem[], records: Library['records'], split: Set<string>, invalid: Set<string>, removed: Set<string>) {
+  const items: MediaItem[] = []
+  const seen = new Set<string>()
+  const present = new Set(original.map(item => item.key))
+  function add(file: FileEntry, raw?: FileEntry, separated?: FileEntry, source?: MediaItem) {
+    if (seen.has(file.key) || removed.has(file.key)) return
+    seen.add(file.key)
+    if (raw) seen.add(raw.key)
+    const record = records[file.key] ?? (raw && records[raw.key])
+    items.push({ ...file, raw, separated, rawOutside: source?.rawOutside, confirmed: source?.confirmed,
+      mark: record?.mark ?? 'none', stars: record?.stars ?? 0 })
+  }
+  for (const item of original) {
+    const other = item.raw ?? item.separated
+    if (!other) { add(item); continue }
+    const [jpg, raw] = item.isRaw ? [other, item] : [item, other]
+    const left = records[jpg.key], right = records[raw.key]
+    const conflict = left && right && (left.mark !== right.mark || left.stars !== right.stars)
+    const lost = conflict || [jpg, raw].some(file => invalid.has(file.key) || removed.has(file.key))
+    if (lost || split.has(jpg.key) || split.has(raw.key)) {
+      add(item, undefined, lost ? undefined : other, item)
+      if (item.raw && !item.rawOutside) add(raw, undefined, lost ? undefined : jpg, item)
+    } else if (item.raw || item.rawOutside || present.has(other.key)) add(jpg, raw, undefined, item)
+    else add(item)
+  }
+  return items
 }

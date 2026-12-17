@@ -43,6 +43,13 @@ impl Access {
         }
     }
 
+    pub fn forget(&self, keys: &HashSet<String>) {
+        self.files
+            .write()
+            .unwrap()
+            .retain(|_, file| !keys.contains(&file.key));
+    }
+
     pub fn contains(&self, path: &str) -> bool {
         self.files.read().unwrap().contains_key(path)
     }

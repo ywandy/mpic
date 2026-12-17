@@ -59,3 +59,20 @@ test('双指倾斜滚动与平移不会被识别为滚轮刻度', () => {
   assert.equal(wheelAction({ ...scroll, deltaX: 0, deltaY: 3, wheelDeltaY: -9 }, false, 2, false), 'zoom')
   assert.equal(swipeStep({ time: 0, distance: 0, fired: false }, 65, 60, 40), 0)
 })
+
+import { viewerItems } from '../src/browse.ts'
+import type { MediaItem } from '../src/types.ts'
+
+test('看图沿用打开列表，拆分、重配和移走只更改相关成员', () => {
+  const a: MediaItem = { key:'A', version:'1', name:'A.jpg', path:'A.jpg', kind:'image', isRaw:false, bytes:1, modified:1, mark:'none', stars:0 }
+  const raw = { ...a, key:'R', name:'A.raw', path:'raw/A.raw', isRaw:true }
+  const pair = { ...a, raw, confirmed:true }
+  const split = new Set(['A', 'R'])
+  const empty = new Set<string>()
+  assert.deepEqual(viewerItems([pair], {}, split, empty, empty).map(i => i.key), ['A','R'])
+  assert.equal(viewerItems([{ ...pair, rawOutside:true }], {}, split, empty, empty).length, 1)
+  assert.equal(viewerItems([pair], {}, empty, empty, empty)[0].raw, raw)
+  assert.equal(viewerItems([pair], {}, empty, split, empty)[0].raw, undefined)
+  assert.equal(viewerItems([pair], {}, empty, empty, new Set(['A']))[0].key, 'R')
+  assert.equal(viewerItems([{...pair, rawOutside:true}], {}, empty, empty, new Set(['A'])).length, 0)
+})

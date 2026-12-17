@@ -5,15 +5,15 @@
   const report = payload => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event: 'smoke-result', payload})
   const started = performance.now()
   let waiting = 'startup'
-  setTimeout(() => report({status:'TIMEOUT', waiting, results, visibility:document.visibilityState}), 60000)
-  async function wait(label, check) {
+  if (window.__TAURI_INTERNALS__.metadata.currentWindow.label === 'main') setTimeout(() => report({status:'TIMEOUT', waiting, results, visibility:document.visibilityState}), 110000)
+  async function wait(label, check, timeout = 8000) {
     waiting = label
-    const limit = performance.now() + 5000
+    const limit = performance.now() + timeout
     while (performance.now() < limit) {
       if (check()) { results.push(label); return }
       await pause(60)
     }
-    throw new Error(label)
+    throw new Error(label + ' · ' + (get('.mg-footer')?.innerText ?? '') + ' · marquee ' + !!get('.mg-marquee'))
   }
   const key = (value, meta = false) => document.body.dispatchEvent(new KeyboardEvent('keydown', {key:value,metaKey:meta,bubbles:true,cancelable:true}))
   const wheel = (deltaY, options = {}) => get('.vw-stage').dispatchEvent(new WheelEvent('wheel', {
@@ -38,25 +38,177 @@
     }
   }
   try {
-    await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
-    await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
+    const ipc = window.__TAURI_INTERNALS__
+    const label = ipc.metadata.currentWindow.label
+    const emit = (event, payload) => ipc.invoke('plugin:event|emit', { event, payload })
+    const fixture = kind => ipc.invoke('smoke_fixture', {kind})
+    const capture = async name => {
+      await pause(300)
+      await fixture(name)
+      await pause(300)
+    }
+    const openTrash = () => key('Backspace',true)
+    if (label !== 'main') {
+      const external = await ipc.invoke('smoke_external')
+      if (!external) {
+        await wait('gallery viewer', () => get('.vw-title')?.textContent)
+        const title = get('.vw-title').textContent
+        if (title.includes('/ 50')) {
+          await emit('smoke-child', {label, batch:true})
+          key('Escape')
+          return
+        }
+        if (title.includes('/ 5')) {
+          await wait('subset 1 of 5', () => title.includes('1 / 5'))
+          await capture('viewer.png')
+          key('p')
+          key('e',true)
+          await wait('viewer export', () => get('.export-dialog[open]'))
+          ;[...document.querySelectorAll('.export-dialog button')].find(button => button.textContent === '取消').click()
+          await wait('export dismissed', () => !get('dialog[open]'))
+          const commands = []
+          const handler = ipc.transformCallback(event => commands.push(event.payload))
+          await ipc.invoke('plugin:event|listen', {event:'smoke-action',target:{kind:'Any'},handler})
+          await emit('smoke-child', {label, subset:true, results})
+          await wait('outside undo requested', () => commands.includes('undo'), 20000)
+          key('z',true)
+          await wait('undo outside subset stays', () => get('.mp-message')?.textContent.includes('006.jpg') && current('001.jpg'))
+          await emit('smoke-child', {label, undo:true})
+          await wait('snapshot ready', () => commands.includes('split'), 20000)
+          for (const text of ['分开显示原件','重新配对']) {
+            get('[title="文件操作"]').click()
+            const action = () => [...document.querySelectorAll('.vw-menu button')].find(button => button.textContent === text)
+            await wait(text, action)
+            action().click()
+            await wait(text + ' applied', () => !!get('.vw-strip button[aria-label*="001.jpg"] small') === (text === '重新配对'))
+            await emit('smoke-child', {label, pair:text, results})
+            if (text === '分开显示原件') await wait('rejoin requested', () => commands.includes('rejoin'), 20000)
+          }
+          return
+        }
+        await wait('gallery photo', () => current('01 灰阶'))
+        await emit('smoke-child', { label, results })
+        return
+      }
+      await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
+      await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
+      if (navigator.platform.startsWith('Mac')) {
+        const root = document.documentElement
+        await wait('macOS material', () => ['glass', 'solid'].includes(root.dataset.macMaterial))
+        const material = root.dataset.macMaterial
+        const width = innerWidth, height = innerHeight
+        doubleClickTitle(get('.vw-title'))
+        await wait('title zoom', () => innerWidth !== width || innerHeight !== height)
+        await pause(350)
+        doubleClickTitle(get('.vw-tools'))
+        await wait('title restore', () => innerWidth === width && innerHeight === height)
+        await wait(`native sidebar ${root.dataset.macSidebar}`, () => ['liquidGlassRegular','sidebar'].includes(root.dataset.macSidebar))
+        root.dataset.macMaterial = 'solid'
+        await wait('opaque controls', () => backdrop('.vw-dock') === 'none')
+        root.dataset.macMaterial = material
+        if (material === 'glass') await wait('glass image controls', () => backdrop('.vw-dock')?.includes('blur('))
+      }
+      await wait('floating controls', () => dock().bottom < get('.vw-strip').getBoundingClientRect().top && theme() === 'dark')
+      wheel(-1)
+      await wait('wheel zoom', zoomed)
+      swipe('down')
+      await wait('three-finger zoom out', () => !zoomed())
+      swipe('up')
+      await wait('three-finger zoom in', zoomed)
+      swipe('left')
+      await wait('three-finger next when zoomed', () => current('02.png') && !zoomed())
+      swipe('right')
+      await wait('three-finger previous', () => current('01 灰阶'))
+      for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gestureend', 1.5]]) {
+        get('.vw-stage').dispatchEvent(Object.assign(new Event(type, {cancelable:true}), {scale, clientX:400, clientY:300}))
+      }
+      await wait('two-finger pinch', zoomed)
+      window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
+      wheel(0, {deltaMode:0, deltaX:70})
+      await pause(100)
+      if (!current('01 灰阶') || !zoomed()) throw new Error('panning changed item')
+      get('.vw-dock button[title^="适合窗口"]').click()
+      await wait('dock fit', () => !zoomed())
+      window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
+      wheel(0, {deltaMode:0, deltaX:52})
+      await wait('two-finger next', () => current('02.png'))
+      await pause(260)
+      wheel(0, {deltaMode:0, deltaX:52})
+      await pause(100)
+      if (!current('02.png')) throw new Error('inertial swipe skipped an item')
+      window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
+      wheel(0, {deltaMode:0, deltaX:-52})
+      await wait('new swipe after momentum', () => current('01 灰阶'))
+      get('.vw-dock button[title^="下一项"]').click()
+      await wait('dock next', () => current('02.png'))
+      get('.vw-dock button[title^="上一项"]').click()
+      await wait('dock previous', () => current('01 灰阶'))
+      get('button[title^="浏览设置"]').click()
+      await wait('preferences', () => get('.preferences[open]'))
+      swipe('left')
+      wheel(-1)
+      get('[aria-label="外观"] button:nth-child(2)').click()
+      await wait('light theme', () => theme() === 'light' && getComputedStyle(get('.vw-root')).colorScheme === 'light')
+      if (document.documentElement.dataset.macMaterial === 'glass') {
+        await wait('borderless light dock', () => {
+          const style = getComputedStyle(get('.vw-dock'))
+          return style.borderTopWidth === '0px' && !style.boxShadow.includes('inset') && dock().height === 50
+        })
+      }
+      get('[aria-label="外观"] button:first-child').click()
+      await wait('system theme', () => get('[aria-label="外观"] button:first-child').ariaPressed === 'true' && theme() === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+      get('[aria-label="外观"] button:nth-child(2)').click()
+      get('[aria-label="鼠标滚轮"] button:last-child').click()
+      await wait('wheel mode', () => get('[aria-label="鼠标滚轮"] button:last-child').ariaPressed === 'true')
+      get('[aria-label="关闭设置"]').click()
+      await wait('modal input isolation', () => !get('dialog[open]') && current('01 灰阶') && !zoomed() && !get('.mp-message'))
+      window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: false }))
+      wheel(-1, {altKey:true})
+      await wait('temporary wheel zoom', zoomed)
+      wheel(1)
+      await wait('wheel next', () => current('02.png'))
+      wheel(-1)
+      await wait('wheel previous', () => current('01 灰阶'))
+      key('i',true)
+      await wait('EXIF', () => get('.vw-inspector')?.textContent.includes('1/125'))
+      await wait('inspector clears dock', () => dock().right < get('.vw-inspector').getBoundingClientRect().left)
+      key('2',true)
+      await wait('original', () => get('.vw-stage img:nth-of-type(2)')?.naturalWidth === 1200 || get('button[title^="原始像素"]')?.getAttribute('aria-pressed') === 'true')
+      key('f')
+      await wait('immersive', () => get('.vw-root')?.dataset.immersive === 'true')
+      await wait('auto hide', () => get('.vw-root')?.dataset.idle === 'true')
+      get('.vw-stage').dispatchEvent(new PointerEvent('pointermove', {bubbles:true}))
+      await wait('reveal on motion', () => get('.vw-root')?.dataset.idle === 'false')
+      key('Escape')
+      await pause(120)
+      key('ArrowRight')
+      await wait('PNG', () => get('.vw-title')?.textContent.includes('02.png') && get('.vw-stage img')?.naturalWidth)
+      key('ArrowRight')
+      await wait('video metadata', () => get('video')?.duration > 1)
+      const video = get('video')
+      await wait('unobstructed controls', () => dock().top >= video.getBoundingClientRect().bottom && !get('.vw-scale'))
+      if (document.documentElement.dataset.macMaterial) await wait('opaque video controls', () => backdrop('.vw-dock') === 'none')
+      video.muted = true
+      await video.play()
+      await wait('video playback', () => video.currentTime > 0.25)
+      video.currentTime = 2
+      await wait('video seek', () => video.currentTime >= 2 && !video.seeking)
+      await emit('smoke-child', {label, results, external: true})
+      key('Escape')
+      return
+    }
+    const children = []
+    const handler = ipc.transformCallback(event => children.push(event.payload))
+    await ipc.invoke('plugin:event|listen', {event: 'smoke-child', target:{kind:'Any'}, handler})
+    await wait('main welcome', () => get('.welcome'))
+    await wait('external viewer isolated', () => children.some(child => child.external) && get('.welcome'), 30000)
     window.dispatchEvent(new CustomEvent('mpic-menu', {detail:'update'}))
     await wait('smoke updates disabled', () => get('.mp-message')?.textContent.includes('测试版本不检查更新'))
     get('[aria-label="关闭提示"]').click()
+    results.push(...children[0].results)
     if (navigator.platform.startsWith('Mac')) {
       const root = document.documentElement
-      await wait('macOS material', () => ['glass', 'solid'].includes(root.dataset.macMaterial))
       const material = root.dataset.macMaterial
-      const width = innerWidth, height = innerHeight
-      doubleClickTitle(get('.vw-title'))
-      await wait('title zoom', () => innerWidth !== width || innerHeight !== height)
-      await pause(350)
-      doubleClickTitle(get('.vw-tools'))
-      await wait('title restore', () => innerWidth === width && innerHeight === height)
-      await wait(`native sidebar ${root.dataset.macSidebar}`, () => ['liquidGlassRegular','sidebar'].includes(root.dataset.macSidebar))
-      root.dataset.macMaterial = 'solid'
-      await wait('opaque controls', () => backdrop('.vw-dock') === 'none')
-      root.dataset.macMaterial = material
       await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event:'smoke-folder-drop', payload:null})
       await wait('drop folder into viewer', () => get('.mg-branch[data-active=true]')?.textContent.includes('media') &&
         !get('.mg-pin') && !get('.drop-frame') && mediaTiles().length === 4)
@@ -97,95 +249,10 @@
       get('[aria-label="返回上一级"]').click()
       await wait('back to root', () => mediaTiles().length === 4 && !get('[aria-label="返回上一级"]'))
       doubleClick(mediaTiles()[0])
-      await wait('open dropped folder image', () => current('01 灰阶'))
-      if (material === 'glass') await wait('glass image controls', () => backdrop('.vw-dock')?.includes('blur('))
+      await wait('first child', () => children.length === 2)
+      doubleClick(mediaTiles()[0])
+      await wait('duplicate opens new child', () => children.length === 3 && children[1].label !== children[2].label)
     }
-    await wait('floating controls', () => dock().bottom < get('.vw-strip').getBoundingClientRect().top && theme() === 'dark')
-    wheel(-1)
-    await wait('wheel zoom', zoomed)
-    swipe('down')
-    await wait('three-finger zoom out', () => !zoomed())
-    swipe('up')
-    await wait('three-finger zoom in', zoomed)
-    swipe('left')
-    await wait('three-finger next when zoomed', () => current('02.png') && !zoomed())
-    swipe('right')
-    await wait('three-finger previous', () => current('01 灰阶'))
-    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gestureend', 1.5]]) {
-      get('.vw-stage').dispatchEvent(Object.assign(new Event(type, {cancelable:true}), {scale, clientX:400, clientY:300}))
-    }
-    await wait('two-finger pinch', zoomed)
-    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
-    wheel(0, {deltaMode:0, deltaX:70})
-    await pause(100)
-    if (!current('01 灰阶') || !zoomed()) throw new Error('panning changed item')
-    get('.vw-dock button[title^="适合窗口"]').click()
-    await wait('dock fit', () => !zoomed())
-    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
-    wheel(0, {deltaMode:0, deltaX:52})
-    await wait('two-finger next', () => current('02.png'))
-    await pause(260)
-    wheel(0, {deltaMode:0, deltaX:52})
-    await pause(100)
-    if (!current('02.png')) throw new Error('inertial swipe skipped an item')
-    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: true }))
-    wheel(0, {deltaMode:0, deltaX:-52})
-    await wait('new swipe after momentum', () => current('01 灰阶'))
-    get('.vw-dock button[title^="下一项"]').click()
-    await wait('dock next', () => current('02.png'))
-    get('.vw-dock button[title^="上一项"]').click()
-    await wait('dock previous', () => current('01 灰阶'))
-    get('button[title^="浏览设置"]').click()
-    await wait('preferences', () => get('.preferences[open]'))
-    swipe('left')
-    wheel(-1)
-    get('[aria-label="外观"] button:nth-child(2)').click()
-    await wait('light theme', () => theme() === 'light' && getComputedStyle(get('.vw-root')).colorScheme === 'light')
-    if (document.documentElement.dataset.macMaterial === 'glass') {
-      await wait('borderless light dock', () => {
-        const style = getComputedStyle(get('.vw-dock'))
-        return style.borderTopWidth === '0px' && !style.boxShadow.includes('inset') && dock().height === 50
-      })
-    }
-    get('[aria-label="外观"] button:first-child').click()
-    await wait('system theme', () => get('[aria-label="外观"] button:first-child').ariaPressed === 'true' && theme() === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
-    get('[aria-label="外观"] button:nth-child(2)').click()
-    get('[aria-label="鼠标滚轮"] button:last-child').click()
-    await wait('wheel mode', () => get('[aria-label="鼠标滚轮"] button:last-child').ariaPressed === 'true')
-    get('[aria-label="关闭设置"]').click()
-    await wait('modal input isolation', () => !get('dialog[open]') && current('01 灰阶') && !zoomed() && !get('.mp-message'))
-    window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: false }))
-    wheel(-1, {altKey:true})
-    await wait('temporary wheel zoom', zoomed)
-    wheel(1)
-    await wait('wheel next', () => current('02.png'))
-    wheel(-1)
-    await wait('wheel previous', () => current('01 灰阶'))
-    key('i',true)
-    await wait('EXIF', () => get('.vw-inspector')?.textContent.includes('1/125'))
-    await wait('inspector clears dock', () => dock().right < get('.vw-inspector').getBoundingClientRect().left)
-    key('2',true)
-    await wait('original', () => get('.vw-stage img:nth-of-type(2)')?.naturalWidth === 1200 || get('button[title^="原始像素"]')?.getAttribute('aria-pressed') === 'true')
-    key('f')
-    await wait('immersive', () => get('.vw-root')?.dataset.immersive === 'true')
-    await wait('auto hide', () => get('.vw-root')?.dataset.idle === 'true')
-    get('.vw-stage').dispatchEvent(new PointerEvent('pointermove', {bubbles:true}))
-    await wait('reveal on motion', () => get('.vw-root')?.dataset.idle === 'false')
-    key('Escape')
-    await pause(120)
-    key('ArrowRight')
-    await wait('PNG', () => get('.vw-title')?.textContent.includes('02.png') && get('.vw-stage img')?.naturalWidth)
-    key('ArrowRight')
-    await wait('video metadata', () => get('video')?.duration > 1)
-    const video = get('video')
-    await wait('unobstructed controls', () => dock().top >= video.getBoundingClientRect().bottom && !get('.vw-scale'))
-    if (document.documentElement.dataset.macMaterial) await wait('opaque video controls', () => backdrop('.vw-dock') === 'none')
-    video.muted = true
-    await video.play()
-    await wait('video playback', () => video.currentTime > 0.25)
-    video.currentTime = 2
-    await wait('video seek', () => video.currentTime >= 2 && !video.seeking)
-    key('Escape')
     await wait('grid', () => mediaTiles().length === 4)
     await wait('light gallery', () => getComputedStyle(get('.mpic-gallery')).colorScheme === 'light')
     await wait('thumbnails', () => [...document.querySelectorAll('.mg-image img')].filter(image => image.naturalWidth > 0).length === 4)
@@ -199,6 +266,101 @@
     key('e',true)
     await wait('export sheet', () => get('dialog[open]')?.textContent.includes('导出副本'))
     await wait('light export', () => getComputedStyle(get('.export-dialog')).colorScheme === 'light' && !get('.mp-message'))
+    ;[...document.querySelectorAll('.export-dialog button')].find(button => button.textContent === '取消').click()
+    await fixture('folder')
+    await wait('cross-folder raw', () => mediaTiles()[0]?.getAttribute('aria-label')?.includes('001.raw') && !get('.mg-folder'))
+    document.documentElement.dataset.macMaterial = 'solid'
+    const viewport = get('.mg-viewport')
+    const drag = (type, x, y, extra={}) => {
+      const bounds = viewport.getBoundingClientRect()
+      viewport.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:11, button:0,
+        clientX:bounds.left+x, clientY:bounds.top+y, ...extra}))
+    }
+    const selected = () => document.querySelectorAll('.mg-tile[aria-selected=true]').length
+    for (const mode of ['网格','瀑布流']) {
+      get('[title="'+ mode +'"]').click()
+      await pause(600)
+      const first = mediaTiles()[0].getBoundingClientRect()
+      const columns = [...mediaTiles()].filter(tile => tile.getBoundingClientRect().top === first.top).length
+      const third = mediaTiles()[2].getBoundingClientRect()
+      const second = mediaTiles()[columns].getBoundingClientRect()
+      const x = third.left - viewport.getBoundingClientRect().left + 10
+      const y = second.top - viewport.getBoundingClientRect().top + 10
+      drag('pointerdown', 4, 4)
+      drag('pointermove', x, y)
+      await wait(mode+' six hits', () => selected() === 6 && get('.mg-marquee'))
+      drag('pointerup', x, y)
+      await wait(mode+' six committed', () => selected() === 6 && !get('.mg-marquee'))
+      if (mode === '网格') await capture('gallery.png')
+      drag('pointerdown', 4, 4)
+      drag('pointermove', x, 60)
+      await wait(mode+' shrink', () => selected() === 3)
+      key('Escape')
+      await wait(mode+' escape', () => selected() === 6 && !get('.mg-marquee'))
+      mediaTiles()[columns].click()
+      mediaTiles()[columns+1].dispatchEvent(new MouseEvent('click', {bubbles:true,metaKey:true}))
+      await wait(mode+' initial two', () => selected() === 2)
+      drag('pointerdown', 4, 4, mode === '网格' ? {metaKey:true} : {shiftKey:true})
+      drag('pointermove', x, 60)
+      drag('pointerup', x, 60)
+      await wait(mode+' append three', () => selected() === 5)
+      viewport.click()
+      await pause(50)
+      viewport.click()
+      await wait(mode+' blank clears', () => selected() === 0)
+      drag('pointerdown',4,4)
+      drag('pointermove',x,viewport.clientHeight - 1)
+      await wait(mode+' scroll', () => viewport.scrollTop > 350)
+      key('Escape')
+      viewport.scrollTop = 0
+      await pause(200)
+    }
+    const pick = index => mediaTiles()[index].dispatchEvent(new MouseEvent('click', {bubbles:true,metaKey:true}))
+    mediaTiles()[0].click()
+    pick(1)
+    pick(2)
+    await wait('three selected', () => selected() === 3)
+    openTrash()
+    await wait('safe default', () => get('.trash-dialog')?.textContent.includes('3 项，3 个文件') && document.activeElement?.textContent === '取消')
+    await capture('manifest.png')
+    get('.trash-dialog input').click()
+    await wait('five files', () => get('.trash-dialog').textContent.includes('3 项，5 个文件'))
+    get('.trash-dialog').dispatchEvent(new Event('cancel', {cancelable:true}))
+    await wait('cancel', () => !get('dialog[open]'))
+    openTrash()
+    await wait('option reset', () => get('.trash-dialog input')?.checked === false)
+    document.activeElement.click()
+    await wait('cancel focus', () => !get('dialog[open]'))
+    pick(3)
+    pick(4)
+    await wait('five selected', () => selected() === 5)
+    key('Enter')
+    await wait('one subset window', () => children.filter(child => child.subset).length === 1)
+    results.push(...children.find(child => child.subset).results)
+    await wait('mark synced from viewer', () => mediaTiles()[0].querySelector('.mg-mark'))
+    await fixture('batch')
+    await wait('external 50 one window', () => children.filter(child => child.batch).length === 1 && selected() === 5)
+    mediaTiles()[5].click()
+    await wait('outside subset selection', () => selected() === 1)
+    key('x')
+    await wait('outside marked', () => mediaTiles()[5].querySelector('.mg-mark'))
+    await emit('smoke-action','undo')
+    await wait('undo active viewer only', () => children.some(child => child.undo) &&
+      !mediaTiles()[5].querySelector('.mg-mark') && mediaTiles()[5].ariaSelected === 'true')
+    mediaTiles()[0].click()
+    await pause(120)
+    openTrash()
+    await wait('freeze a pair', () => get('.trash-dialog input') && get('.trash-dialog').textContent.includes('001.raw'))
+    get('.trash-dialog input').click()
+    await emit('smoke-action','split')
+    await wait('split keeps jpg', () => children.some(child => child.pair === '分开显示原件') &&
+      !mediaTiles()[0].getAttribute('aria-label').includes('001.raw') && mediaTiles()[0].title === '001.jpg')
+    await emit('smoke-action','rejoin')
+    await wait('rejoin keeps manifest', () => children.some(child => child.pair === '重新配对') &&
+      mediaTiles()[0].getAttribute('aria-label').includes('001.raw') && get('.trash-dialog input').checked)
+    get('.trash-confirm').click()
+    await wait('changed pair skipped', () => get('.trash-dialog')?.textContent.includes('配对已变化') &&
+      get('.trash-dialog').textContent.includes('已跳过 2 个'))
     await report({status:'PASSED', results, elapsedMs: Math.round(performance.now() - started)})
   } catch (error) {
     await report({status:'FAILED',results,error:String(error),body:document.body.innerText.slice(0,240),video:get('video')?.error?.message})

@@ -26,5 +26,15 @@ fn main() {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=native/recycle.cpp");
+        cc::Build::new()
+            .cpp(true)
+            .file("native/recycle.cpp")
+            .compile("mpic_recycle");
+        for lib in ["ole32", "shell32", "advapi32", "uuid"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
     tauri_build::build()
 }

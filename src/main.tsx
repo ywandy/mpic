@@ -5,14 +5,19 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { FolderPlus, Images, Monitor, Moon, Settings as Cog, Sun, X } from 'lucide-react'
 import { Gallery } from './Gallery'
 import { Viewer } from './Viewer'
+import { TrashDialog } from './TrashDialog'
+import { trashTargets, type Confirmation } from './trash'
 import { ExportDialog } from './ExportDialog'
-import type { FileEntry, MediaItem, Settings } from './types'
+import type { FileEntry, MediaItem, Settings, LibraryChange } from './types'
 import { Session } from './session'
 import * as api from './bridge'
 import './style.css'
 
 if (navigator.platform.startsWith('Mac')) document.documentElement.dataset.macMaterial ??= 'pending'
 
+const frame = getCurrentWindow()
+const viewer = frame.label !== 'main'
+const closeViewer = () => { void frame.close().catch(api.notifyError) }
 const formats = ['jpg','png','gif','tiff','bmp','webp','heic','heif','avif','dng','arw','cr2','cr3','nef','raf','rw2','mp4','mov','m4v']
 const appearances = [['system', '跟随系统', Monitor], ['light', '浅色', Sun], ['dark', '深色', Moon]] as const
 
@@ -109,12 +114,22 @@ function App() {
   useAppearance(session?.settings.theme)
   const [message, report] = useState('')
   const [showSettings, settings] = useState(false)
+  const [plan, setPlan] = useState<Confirmation>()
+  const preparing = useRef(false)
+  function trash() {
+    if (!session || session.clipboard || preparing.current || document.querySelector('dialog[open]')) return
+    const items = session.actionItems
+    if (!items.length) return
+    preparing.current = true
+    void api.prepareTrash(trashTargets(items, viewer, session.showRaw)).then(setPlan)
+      .catch(api.notifyError).finally(() => { preparing.current = false })
+  }
   const [exporting, setExport] = useState<MediaItem[]>()
   const [dropping, setDropping] = useState(false)
   const [updateVersion, setUpdateVersion] = useState<string>()
   const checking = useRef(false)
   async function checkUpdate(manual: boolean) {
-    if (checking.current || document.querySelector('dialog[open]')) return
+    if (viewer || checking.current || document.querySelector('dialog[open]')) return
     checking.current = true
     if (manual) report('正在检查更新…')
     try {
@@ -138,22 +153,43 @@ function App() {
     const fail = (problem: unknown) => report(String(problem))
     const listener = (event: Event) => fail((event as CustomEvent).detail)
     window.addEventListener('mpic-error', listener)
+    let current: Session | undefined
+    const pending: LibraryChange[] = []
     async function startup() {
+      listeners.push(await listen<LibraryChange>('library-changed', ({ payload }) => {
+        if (!active) return
+        if (current) void current.receive(payload).catch(fail)
+        else pending.push(payload)
+      }))
       const library = await api.loadLibrary()
       if (!active) return
       const browser = new Session(library, redraw, fail)
+      current = browser
+      for (const change of pending) await browser.receive(change)
+      if (!active) return
       setSession(browser)
-      if (library.warning) report(library.warning)
+      listeners.push(await frame.onCloseRequested(async () => {
+        await browser.flushBeforeUpdate()
+      }))
       listeners.push(await listen<{ticket:number;files:FileEntry[]}>('scan-first', event => browser.firstBatch(event.payload.ticket, event.payload.files)))
-      listeners.push(await listen('open-files', () => { setDropping(false); void api.pendingFiles().then(browser.accept).catch(fail) }))
+      if (!viewer) listeners.push(await listen<string>('trash-notice', event => report(event.payload)))
+      if (!viewer) listeners.push(await listen('open-files', () => { setDropping(false); void api.pendingFiles().then(browser.accept).catch(fail) }))
       listeners.push(await getCurrentWindow().onDragDropEvent(event => setDropping(['enter','over'].includes(event.payload.type))))
       listeners.push(await listen<string>('menu-action', event => window.dispatchEvent(new CustomEvent('mpic-menu', {detail:event.payload}))))
-      const opened = await api.pendingFiles()
-      if (opened) browser.accept(opened)
-      else if (!browser.hasSource) browser.restore()
+      if (viewer) {
+        const receive = async () => {
+          const seed = await api.takeViewerSeed()
+          if (active && seed) browser.startViewer(seed)
+        }
+        listeners.push(await listen('replace-clipboard', () => void receive().catch(fail)))
+        await receive()
+      } else {
+        browser.restore()
+        for (let opened = await api.pendingFiles(); opened; opened = await api.pendingFiles()) browser.accept(opened)
+      }
     }
     void startup().catch(fail)
-    return () => { active = false; listeners.forEach(unlisten => unlisten()); window.removeEventListener('mpic-error', listener) }
+    return () => { active = false; current?.dispose(); listeners.forEach(unlisten => unlisten()); window.removeEventListener('mpic-error', listener) }
   }, [])
 
   useEffect(() => {
@@ -165,12 +201,18 @@ function App() {
         document.execCommand(command === 'select-all' ? 'selectAll' : command)
         return
       }
+      if (viewer && ['open', 'add', 'paste'].includes(command)) {
+        void frame.emitTo('main', 'menu-action', command).catch(api.notifyError)
+        return
+      }
+      if (viewer && ['search', 'refresh', 'update'].includes(command)) return
       switch (command) {
         case 'update': void checkUpdate(true); break
         case 'settings': settings(true); break
         case 'open': session.chooseFiles(); break
         case 'add': session.addFolder(); break
         case 'refresh': session.refresh(); break
+        case 'trash': if (!editing) trash(); break
         case 'export': if (session.actionItems.length) setExport(session.actionItems); break
         case 'copy': session.copy(); break
         case 'paths': session.copy('paths'); break
@@ -184,7 +226,7 @@ function App() {
           break
         }
         case 'info': case 'fit': case 'actual': case 'immersive': {
-          if (!session.viewing) session.open()
+          if (!session.viewing) return
           const key = { info:'i', fit:'0', actual:'2', immersive:'f' }[command]
           requestAnimationFrame(() => document.dispatchEvent(new KeyboardEvent('keydown', {key, metaKey:command !== 'immersive'})))
         }
@@ -196,6 +238,13 @@ function App() {
       const key = event.key.toLowerCase()
       const editing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable=true]')
       if (editing) return
+      const move = navigator.platform.startsWith('Mac') ? event.metaKey && key === 'backspace'
+        : key === 'delete' && !event.ctrlKey && !event.metaKey
+      if (move && !event.shiftKey) {
+        event.preventDefault()
+        if (!event.repeat) trash()
+        return
+      }
       if (event.metaKey || event.ctrlKey) {
         if (event.metaKey && event.ctrlKey && key === 'f') {
           const frame = getCurrentWindow()
@@ -228,19 +277,27 @@ function App() {
     return () => { window.removeEventListener('mpic-menu', menu); window.removeEventListener('keydown', keyDown) }
   }, [session])
 
-  if (!session) return <div className="starting">{message || '正在打开图库…'}</div>
+  const title = session?.showRaw ? session.current?.raw?.name : session?.current?.name
+  useEffect(() => {
+    if (viewer && title) void frame.setTitle(title).catch(api.notifyError)
+  }, [title])
+  useEffect(() => {
+    if (viewer && session?.viewing && !session.current && !plan) closeViewer()
+  }, [session, session?.items.length, plan])
+  if (!session || (viewer && !session.current && !plan)) return <div className="starting">{message || '正在打开图库…'}</div>
   const common = {
     items: session.items, index: session.index, settings: session.settings, canUndo: session.library.canUndo,
     updateSettings: session.updateSettings, mark: session.mark, rate: session.rate, undo: session.undo, copy: session.copy,
     togglePair: session.togglePair, canUnpair: session.canUnpair, error: report,
-    exportFiles: () => { if (session.actionItems.length) setExport(session.actionItems) },
+    trash, exportFiles: () => { if (session.actionItems.length) setExport(session.actionItems) },
   }
   const openSettings = () => settings(true)
   return <>
     {session.viewing && session.current ? <Viewer {...common} showRaw={session.showRaw} toggleRaw={session.toggleRaw}
-      go={session.go} back={session.back} openSettings={openSettings} clipboard={session.clipboard} subset={Boolean(session.subset)} />
-    : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
+      go={session.go} back={session.back} close={closeViewer} openSettings={openSettings} clipboard={session.clipboard} subset={Boolean(session.subset)} />
+    : viewer ? null : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
       directories={session.directories} temporaryRoot={session.temporaryRoot}
+      rememberSelection={session.rememberSelection} setMarqueeSelection={session.setMarqueeSelection}
       selected={session.selected} select={session.select} selectAll={session.selectAll} clear={session.clear} open={session.open}
       browse={session.browse} browseQuick={session.browseQuick} addFolder={session.addFolder} removeFolder={session.removeFolder}
       chooseFiles={session.chooseFiles} openSettings={openSettings} forgetRecent={session.forgetRecent}
@@ -249,6 +306,12 @@ function App() {
       query={session.query} updateQuery={session.updateQuery} resetQuery={session.resetQuery} details={session.details}
       loadDetails={() => session.loadDetails()} loadingDetails={session.loadingDetails} focusSearch={session.focusSearch} />
     : <Welcome session={session} settings={openSettings} />}
+    {plan && <TrashDialog key={plan.id} plan={plan} close={notice => {
+      setPlan(undefined)
+      if (!notice) return
+      if (viewer && !session.current) void frame.emitTo('main', 'trash-notice', notice).catch(api.notifyError)
+      else report(notice)
+    }} />}
     {showSettings && <Preferences session={session} close={() => settings(false)} />}
     {updateVersion && <UpdateDialog session={session} version={updateVersion} close={() => setUpdateVersion(undefined)} />}
     {exporting && <ExportDialog items={exporting} onClose={() => setExport(undefined)} />}
