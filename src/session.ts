@@ -58,7 +58,10 @@ export class Session {
   get hasSource() { return Boolean(this.folder || this.quick || this.files.length) }
   get recursive() { return this.temporary ? this.tempRecursive : Boolean(this.folder && this.settings.recursiveFolders.includes(this.folder)) }
   get canUnpair() { return Boolean(this.current && (this.current.raw || this.current.separated)) }
-  get actionItems() { return this.viewing && this.current ? [this.current] : this.items.filter(item => this.selected.has(item.path)) }
+  get actionItems() {
+    if (this.viewing && !this.selected.size) return this.current ? [this.current] : []
+    return this.items.filter(item => this.selected.has(item.path))
+  }
 
   private enqueue(task: () => Promise<void>) {
     this.sequence = this.sequence.then(task).catch(this.fail)
@@ -209,7 +212,7 @@ export class Session {
     this.candidates = candidates
     this.regroup()
     this.update(focus)
-    if (!this.sourceLoaded && !this.selected.size && this.current) {
+    if (!this.viewing && !this.sourceLoaded && !this.selected.size && this.current) {
       this.selected = new Set([this.current.path])
       this.anchor = this.current.path
     }
@@ -334,6 +337,7 @@ export class Session {
     this.files = originals(seed.items)
     this.regroup()
     this.items = this.grouped
+    if (seed.subset) this.selected = retainedSelection(seed.items, this.items)
     const start = seed.items[seed.index]
     this.go(locate(this.items, start?.path, seed.index))
     this.showRaw = seed.showRaw && !!this.current?.raw
@@ -504,11 +508,13 @@ export class Session {
     void this.enqueue(() => api.setPairState(jpg, raw, !!current.raw))
   }
 
-  copy = (mode?: 'image' | 'paths' | 'originals') => {
+  copy = (mode?: 'files' | 'paths' | 'originals') => {
     const items = this.actionItems
     if (!items.length) return
-    const files = mode === 'originals' ? originals(items) : this.viewing && this.showRaw && this.current.raw ? [this.current.raw] : items
-    void api.copyFiles(files, mode ?? (this.viewing ? 'image' : 'files')).catch(this.fail)
+    const files = mode === 'originals' ? originals(items) : this.viewing && this.showRaw
+      ? items.map(item => item === this.current && item.raw ? item.raw : item)
+      : items
+    void api.copyFiles(files, mode ?? 'files').catch(this.fail)
   }
 
   mark = (mark: Mark) => this.change('change', { mark })

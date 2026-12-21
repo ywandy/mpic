@@ -70,7 +70,7 @@ function Inspector({ file, props, close }: { file: FileEntry; props: ViewerProps
   </>
 }
 
-function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
+function Filmstrip({ items, index, go, clipboard, selected }: ViewerProps) {
   const track = useRef<HTMLDivElement>(null)
   const [range, setRange] = useState({ start: 0, end: 0 })
   const pitch = 80
@@ -98,7 +98,8 @@ function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
       <div style={{ width: items.length * pitch }}>
         {items.slice(range.start, range.end).map((item, offset) => {
           const position = range.start + offset
-          const label = [clipboard ? '剪贴板' : item.name, item.raw && 'RAW + JPG', item.kind === 'video' && '视频',
+          const checked = selected.has(item.path)
+          const label = [clipboard ? '剪贴板' : item.name, checked && '已选', item.raw && 'RAW + JPG', item.kind === 'video' && '视频',
             item.mark === 'favorite' && '已收藏', item.mark === 'rejected' && '已淘汰', item.stars > 0 && `${item.stars} 星`]
             .filter(Boolean).join('，')
           return <button key={identity(item)} className="vw-thumb" style={{ left: position * pitch + 5 }} aria-label={label}
@@ -115,7 +116,7 @@ function Filmstrip({ items, index, go, clipboard }: ViewerProps) {
               {item.mark === 'rejected' && <X size={12} />}
               {item.stars > 0 && <><Star size={10} fill="var(--gold)" color="var(--gold)" />{item.stars}</>}
             </span>}
-            {position === index && <Check size={12} />}
+            {checked && <Check size={12} />}
           </button>
         })}
       </div>
@@ -143,7 +144,7 @@ function MenuActions({ props, file, rating }: { props: ViewerProps; file: FileEn
     {item.raw && <button onClick={props.toggleRaw}>查看 {file.isRaw ? 'JPG' : 'RAW'}</button>}
     {props.canUnpair && <button onClick={props.togglePair}>{item.raw ? '分开显示原件' : '重新配对'}</button>}
     {(item.raw || props.canUnpair) && <hr />}
-    <button onClick={() => props.copy(file.kind === 'image' ? 'image' : undefined)}><Copy size={14} />复制<kbd>⌘C</kbd></button>
+    <button onClick={() => props.copy()}><Copy size={14} />复制<kbd>⌘C</kbd></button>
     {!clipboard && <>
       <button onClick={() => props.copy('paths')}>复制文件路径<kbd>⇧⌘C</kbd></button>
       {item.raw && <button onClick={() => props.copy('originals')}>复制全部原件</button>}
@@ -192,7 +193,7 @@ interface CurrentProps {
 }
 
 function Current({ props, file, immersive, setImmersive, inspecting, setInspecting, swipe }: CurrentProps) {
-  const { items, index, clipboard } = props
+  const { items, index, clipboard, selected } = props
   const item = items[index]
   const movie = file.kind === 'video'
   const video = useRef<HTMLVideoElement>(null)
@@ -204,6 +205,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     if (items[index + delta]) props.go(index + delta)
   }, swipe)
   const ready = movie ? videoReady : Boolean(photo.preview)
+  const checked = selected.has(item.path)
   usePrefetch(props, ready && !failed && photo.fitted && !photo.wantsDetail)
   useEffect(() => {
     const player = video.current
@@ -311,6 +313,8 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     <nav className="vw-dock" aria-label="常用操作">
       <button title="上一项  ←" disabled={index === 0} onClick={() => props.go(index - 1)}><ChevronLeft /></button>
       <button title="下一项  →" disabled={index === items.length - 1} onClick={() => props.go(index + 1)}><ChevronRight /></button>
+      {!clipboard && <button title={checked ? '取消选择' : '加入选择'} aria-label={checked ? '取消选择当前项' : '加入选择当前项'}
+        aria-pressed={checked} onClick={() => props.select(index, false, true)}><Check /></button>}
       <i />
       {!movie && !failed && <>
         <button title="缩小  −" disabled={!ready || !photo.canReduce} onClick={() => photo.scale(0.8)}><ZoomOut /></button>

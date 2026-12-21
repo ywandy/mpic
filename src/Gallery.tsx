@@ -44,6 +44,7 @@ function Footer({ gallery, rating }: { gallery: GalleryProps; rating: (event: Mo
         <Heart size={14} fill={favorite ? 'currentColor' : 'none'} />收藏</button>
       <button className="mg-rating" onClick={rating} aria-haspopup="dialog"><Star size={15} />评分<ChevronDown size={12} /></button>
       <button onClick={gallery.exportFiles}><Share size={14} />导出副本</button>
+      {selected.size > 1 && <button onClick={gallery.clear}><CircleX size={14} aria-hidden="true" />取消选择</button>}
     </> : <><span>{items.length + gallery.directories.length} 项</span>{gallery.canUndo && <button onClick={gallery.undo}>撤销标记</button>}</>}
     <div className="mg-size">
       <button title="缩小缩略图" aria-label="缩小缩略图" disabled={gridWidth <= 112}

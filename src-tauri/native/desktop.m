@@ -160,6 +160,34 @@ bool mpic_drag(const char *paths) {
     }
 }
 
+static NSString *mpic_shell_path(NSString *path) {
+    NSString *escaped = [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"];
+    return [NSString stringWithFormat:@"'%@'", escaped];
+}
+
+bool mpic_copy_files_with_text(const char *paths) {
+    @autoreleasepool {
+        NSData *data = [NSData dataWithBytes:paths length:strlen(paths)];
+        NSArray *files = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![files isKindOfClass:NSArray.class] || !files.count) return false;
+
+        NSMutableArray *urls = [NSMutableArray arrayWithCapacity:files.count];
+        NSMutableString *text = [NSMutableString string];
+        for (id value in files) {
+            if (![value isKindOfClass:NSString.class]) return false;
+            NSString *path = (NSString *)value;
+            [urls addObject:[NSURL fileURLWithPath:path]];
+            if (text.length) [text appendString:@" "];
+            [text appendString:mpic_shell_path(path)];
+        }
+
+        NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
+        [pasteboard clearContents];
+        if (![pasteboard writeObjects:urls]) return false;
+        return [pasteboard setString:text forType:NSPasteboardTypeString];
+    }
+}
+
 int mpic_trash(const char *path, bool restore, char *message, size_t size) {
     @autoreleasepool {
         NSFileManager *manager = NSFileManager.defaultManager;

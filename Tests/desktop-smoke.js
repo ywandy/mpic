@@ -31,6 +31,8 @@
     return style.backdropFilter || style.webkitBackdropFilter
   }
   const mediaTiles = () => document.querySelectorAll('.mg-tile:not(.mg-folder)')
+  const pick = index => mediaTiles()[index].querySelector('[data-toggle]').click()
+  const clearSelection = () => [...document.querySelectorAll('.mg-footer button')].find(button => button.textContent === '取消选择').click()
   const doubleClick = element => element.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))
   const doubleClickTitle = element => {
     for (const type of ['mousedown','mouseup']) {
@@ -60,10 +62,21 @@
         }
         if (title.includes('/ 5')) {
           await wait('subset 1 of 5', () => title.includes('1 / 5'))
+          const checks = () => document.querySelectorAll('.vw-thumb[aria-label*="已选"]').length
+          await wait('viewer inherits selection', () => checks() === 5)
+          get('[aria-label="取消选择当前项"]').click()
+          await wait('uncheck without navigating', () => checks() === 4 && current('001.jpg'))
+          openTrash()
+          await wait('trash only current photo', () => get('.trash-dialog')?.textContent.includes('1 项，1 个文件') &&
+            get('.trash-dialog .trash-list strong')?.textContent === '001.jpg')
+          document.activeElement.click()
+          await wait('dismiss viewer trash', () => !get('dialog[open]'))
+          get('[aria-label="加入选择当前项"]').click()
+          await wait('recheck current photo', () => checks() === 5)
           await capture('viewer.png')
           key('p')
           key('e',true)
-          await wait('viewer export', () => get('.export-dialog[open]'))
+          await wait('viewer export', () => get('.export-dialog[open]')?.textContent.includes('5 项'))
           ;[...document.querySelectorAll('.export-dialog button')].find(button => button.textContent === '取消').click()
           await wait('export dismissed', () => !get('dialog[open]'))
           const commands = []
@@ -92,6 +105,7 @@
       }
       await wait('image', () => get('.vw-stage img')?.naturalWidth > 0)
       await wait('folder scan', () => get('.vw-title')?.textContent.includes('/ 4'))
+      await wait('external preview starts unchecked', () => get('[aria-label="加入选择当前项"]'))
       if (navigator.platform.startsWith('Mac')) {
         const root = document.documentElement
         await wait('macOS material', () => ['glass', 'solid'].includes(root.dataset.macMaterial))
@@ -248,17 +262,22 @@
       await wait('parent folder', () => get('.mg-title')?.textContent === '旅行' && get('.mg-folder'))
       get('[aria-label="返回上一级"]').click()
       await wait('back to root', () => mediaTiles().length === 4 && !get('[aria-label="返回上一级"]'))
-      doubleClick(mediaTiles()[0])
+      pick(1)
+      await wait('second tile checked', () => mediaTiles()[1].ariaSelected === 'true')
+      mediaTiles()[0].click()
       await wait('first child', () => children.length === 2)
-      doubleClick(mediaTiles()[0])
+      await wait('preview keeps selection', () => mediaTiles()[1].ariaSelected === 'true')
+      mediaTiles()[0].click()
       await wait('duplicate opens new child', () => children.length === 3 && children[1].label !== children[2].label)
     }
     await wait('grid', () => mediaTiles().length === 4)
     await wait('light gallery', () => getComputedStyle(get('.mpic-gallery')).colorScheme === 'light')
     await wait('thumbnails', () => [...document.querySelectorAll('.mg-image img')].filter(image => image.naturalWidth > 0).length === 4)
     const tile = mediaTiles()[0]
-    tile.click()
-    await pause(100)
+    key('Escape')
+    await wait('escape clears gallery selection', () => !get('.mg-tile[aria-selected=true]'))
+    pick(0)
+    await wait('checked for marking', () => tile.ariaSelected === 'true')
     key('p')
     await wait('mark', () => tile.querySelector('.mg-mark'))
     key('z',true)
@@ -297,17 +316,21 @@
       await wait(mode+' shrink', () => selected() === 3)
       key('Escape')
       await wait(mode+' escape', () => selected() === 6 && !get('.mg-marquee'))
-      mediaTiles()[columns].click()
-      mediaTiles()[columns+1].dispatchEvent(new MouseEvent('click', {bubbles:true,metaKey:true}))
+      clearSelection()
+      pick(columns)
+      pick(columns+1)
       await wait(mode+' initial two', () => selected() === 2)
       drag('pointerdown', 4, 4, mode === '网格' ? {metaKey:true} : {shiftKey:true})
       drag('pointermove', x, 60)
       drag('pointerup', x, 60)
       await wait(mode+' append three', () => selected() === 5)
+      drag('pointerdown', 4, 4)
+      drag('pointerup', 4, 4)
       viewport.click()
       await pause(50)
-      viewport.click()
-      await wait(mode+' blank clears', () => selected() === 0)
+      await wait(mode+' blank keeps selection', () => selected() === 5)
+      clearSelection()
+      await wait(mode+' clear explicitly', () => selected() === 0)
       drag('pointerdown',4,4)
       drag('pointermove',x,viewport.clientHeight - 1)
       await wait(mode+' scroll', () => viewport.scrollTop > 350)
@@ -315,8 +338,7 @@
       viewport.scrollTop = 0
       await pause(200)
     }
-    const pick = index => mediaTiles()[index].dispatchEvent(new MouseEvent('click', {bubbles:true,metaKey:true}))
-    mediaTiles()[0].click()
+    pick(0)
     pick(1)
     pick(2)
     await wait('three selected', () => selected() === 3)
@@ -340,14 +362,16 @@
     await wait('mark synced from viewer', () => mediaTiles()[0].querySelector('.mg-mark'))
     await fixture('batch')
     await wait('external 50 one window', () => children.filter(child => child.batch).length === 1 && selected() === 5)
-    mediaTiles()[5].click()
+    clearSelection()
+    pick(5)
     await wait('outside subset selection', () => selected() === 1)
     key('x')
     await wait('outside marked', () => mediaTiles()[5].querySelector('.mg-mark'))
     await emit('smoke-action','undo')
     await wait('undo active viewer only', () => children.some(child => child.undo) &&
       !mediaTiles()[5].querySelector('.mg-mark') && mediaTiles()[5].ariaSelected === 'true')
-    mediaTiles()[0].click()
+    key('Escape')
+    pick(0)
     await pause(120)
     openTrash()
     await wait('freeze a pair', () => get('.trash-dialog input') && get('.trash-dialog').textContent.includes('001.raw'))

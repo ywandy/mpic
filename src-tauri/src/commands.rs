@@ -539,7 +539,9 @@ pub async fn copy_files(
     files: Vec<FileEntry>,
     mode: String,
 ) -> Result<(), String> {
-    let first = files.first().ok_or("请先选中照片")?;
+    if files.is_empty() {
+        return Err("请先选中照片".into());
+    }
     for file in &files {
         state.access.verify(file)?;
     }
@@ -554,26 +556,39 @@ pub async fn copy_files(
                     .join("\n"),
             )
             .map_err(error),
-        "image" if first.kind == "image" => {
-            let (bytes, _) = media::render(Path::new(&first.path), 0)?;
-            let image = image::load_from_memory(&bytes).map_err(error)?.into_rgba8();
-            clipboard
-                .set_image(arboard::ImageData {
-                    width: image.width() as usize,
-                    height: image.height() as usize,
-                    bytes: image.into_raw().into(),
-                })
-                .map_err(error)
+        _ => {
+            #[cfg(target_os = "macos")]
+            {
+                let paths = serde_json::to_string(
+                    &files
+                        .iter()
+                        .map(|file| file.path.as_str())
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(error)?;
+                let paths = std::ffi::CString::new(paths).map_err(error)?;
+                unsafe extern "C" {
+                    fn mpic_copy_files_with_text(paths: *const std::ffi::c_char) -> bool;
+                }
+                if unsafe { mpic_copy_files_with_text(paths.as_ptr()) } {
+                    Ok(())
+                } else {
+                    Err("无法写入文件剪贴板。".into())
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                clipboard
+                    .set()
+                    .file_list(
+                        &files
+                            .iter()
+                            .map(|file| Path::new(&file.path))
+                            .collect::<Vec<_>>(),
+                    )
+                    .map_err(error)
+            }
         }
-        _ => clipboard
-            .set()
-            .file_list(
-                &files
-                    .iter()
-                    .map(|file| Path::new(&file.path))
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(error),
     }
 }
 

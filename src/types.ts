@@ -105,6 +105,8 @@ export interface Query {
 interface Actions {
   items: MediaItem[]
   index: number
+  selected: Set<string>
+  select: (index: number, extend: boolean, toggle: boolean) => void
   settings: Settings
   updateSettings: (patch: Partial<Settings>) => void
   canUndo: boolean
@@ -113,7 +115,7 @@ interface Actions {
   undo: () => void
   exportFiles: () => void
   trash: () => void
-  copy: (mode?: 'image' | 'paths' | 'originals') => void
+  copy: (mode?: 'files' | 'paths' | 'originals') => void
   togglePair: () => void
   canUnpair: boolean
   error: (message: string) => void
@@ -136,8 +138,6 @@ export interface GalleryProps extends Actions {
   directories: string[]
   temporaryRoot: string | null
   quick: Quick | null
-  selected: Set<string>
-  select: (index: number, extend: boolean, toggle: boolean) => void
   rememberSelection: () => () => void
   setMarqueeSelection: (hits: number[], base: Set<string>, finish: boolean) => void
   clear: () => void

@@ -118,7 +118,7 @@ function App() {
   const preparing = useRef(false)
   function trash() {
     if (!session || session.clipboard || preparing.current || document.querySelector('dialog[open]')) return
-    const items = session.actionItems
+    const items = viewer ? (session.current ? [session.current] : []) : session.actionItems
     if (!items.length) return
     preparing.current = true
     void api.prepareTrash(trashTargets(items, viewer, session.showRaw)).then(setPlan)
@@ -268,7 +268,7 @@ function App() {
       else if (key === 'x') session.mark('rejected')
       else if (key === 'u') session.mark('none')
       else if (/^[0-5]$/.test(key)) session.rate(Number(key))
-      else if (key === 'escape') report('')
+      else if (key === 'escape') { report(''); return }
       else return
       event.preventDefault()
     }
@@ -288,6 +288,7 @@ function App() {
   const common = {
     items: session.items, index: session.index, settings: session.settings, canUndo: session.library.canUndo,
     updateSettings: session.updateSettings, mark: session.mark, rate: session.rate, undo: session.undo, copy: session.copy,
+    selected: session.selected, select: session.select,
     togglePair: session.togglePair, canUnpair: session.canUnpair, error: report,
     trash, exportFiles: () => { if (session.actionItems.length) setExport(session.actionItems) },
   }
@@ -298,7 +299,7 @@ function App() {
     : viewer ? null : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
       directories={session.directories} temporaryRoot={session.temporaryRoot}
       rememberSelection={session.rememberSelection} setMarqueeSelection={session.setMarqueeSelection}
-      selected={session.selected} select={session.select} selectAll={session.selectAll} clear={session.clear} open={session.open}
+      selectAll={session.selectAll} clear={session.clear} open={session.open}
       browse={session.browse} browseQuick={session.browseQuick} addFolder={session.addFolder} removeFolder={session.removeFolder}
       chooseFiles={session.chooseFiles} openSettings={openSettings} forgetRecent={session.forgetRecent}
       refresh={session.refresh} cancelScan={session.cancelScan} scanning={session.scanning} scanError={session.scanError}
