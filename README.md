@@ -1,6 +1,6 @@
-# 拾光
+# Mpic
 
-拾光（mpic）是一款离线看图和选片工具。拖入文件夹，浏览照片和视频，检查对焦、打星，再把选中的 JPG 和 RAW 复制到指定目录。**标记淘汰不会删除原件。**
+Mpic 是一款离线看图和选片工具。拖入文件夹，浏览照片和视频，检查对焦、打星，再把选中的 JPG 和 RAW 复制到指定目录。**标记淘汰不会删除原件。**
 
 [下载正式版](https://github.com/ywandy/mpic/releases/latest) · [官网与选片演示](website/index.html) · [常用快捷键](#键盘与手势)
 
@@ -12,7 +12,7 @@
 
 | 平台 | 安装包 | 安装方法 |
 | --- | --- | --- |
-| macOS 14 及以上（Apple 芯片或 Intel） | [DMG 直连](https://github.com/ywandy/mpic/releases/latest/download/mpic-macOS-universal.dmg) · [代理下载](https://gh-pxy.ywandy.top/https://github.com/ywandy/mpic/releases/latest/download/mpic-macOS-universal.dmg) | 打开 DMG，把 `mpic.app` 拖入「应用程序」，推出磁盘映像后从「应用程序」启动。 |
+| macOS 14 及以上（Apple 芯片或 Intel） | [DMG 直连](https://github.com/ywandy/mpic/releases/latest/download/mpic-macOS-universal.dmg) · [代理下载](https://gh-pxy.ywandy.top/https://github.com/ywandy/mpic/releases/latest/download/mpic-macOS-universal.dmg) | 打开 DMG，把 `Mpic.app` 拖入「应用程序」，推出磁盘映像后从「应用程序」启动。 |
 | Windows x64 | [EXE 直连](https://github.com/ywandy/mpic/releases/latest/download/mpic-windows-x64-setup.exe) · [代理下载](https://gh-pxy.ywandy.top/https://github.com/ywandy/mpic/releases/latest/download/mpic-windows-x64-setup.exe) | 运行安装程序，按提示完成安装。 |
 
 手动升级前先退出旧版。macOS 可能提示无法验证开发者，请只安装来源可信的构建。
@@ -27,7 +27,7 @@
 
 > **RAW + JPG 默认只导出 JPG。** 若要一起导出 RAW，请选「全部原件（含 RAW）」。选中 3 对照片时，清单会显示 3 项、6 个文件。重名会逐文件处理，建议把配对原件导出到空目录，避免编号不一致。
 
-![拾光选片预览](website/assets/mpic-preview.jpg)
+![Mpic 选片预览](website/assets/mpic-preview.jpg)
 
 ## 浏览与筛选
 
@@ -59,7 +59,7 @@
 <details>
 <summary>macOS 操作和外观提示</summary>
 
-在 Finder 里右键照片，选「打开方式 → 拾光」。若要更改某个格式的默认应用，选中文件后按 `⌘I`，在「打开方式」选「拾光」，再点「全部更改…」。支持通过 Finder 挂载的移动硬盘、读卡器和网络位置。重新连接后按 `⌘R` 刷新。
+在 Finder 里右键照片，选「打开方式 → Mpic」。若要更改某个格式的默认应用，选中文件后按 `⌘I`，在「打开方式」选「Mpic」，再点「全部更改…」。支持通过 Finder 挂载的移动硬盘、读卡器和网络位置。重新连接后按 `⌘R` 刷新。
 
 双击标题栏空白处放大或恢复窗口。看图时移动指针会显示操作栏，空闲约 3 秒后收起，沉浸模式下约 2 秒。视频使用单独的播放控件。系统接管三指手势时，可用双指、滚轮或方向键。
 
@@ -75,7 +75,7 @@
 - 标记和评分保存在本机图库，不改写文件或 EXIF。图库默认记录最近浏览的 100 项，可右键「最近浏览」清空，也可在设置中关闭记录。
 - 导出直接复制原文件，保留原有 EXIF。重名时自动编号或跳过，不覆盖已有文件。可在结果页继续未完成项，或仅重试失败项。如果其他软件替换过同名文件，刷新目录后请重新核对勾选项，再批量标记或导出。
 - 在图库或看图窗口复制后，可直接到 Finder 或资源管理器粘贴文件。macOS 同时提供带引号的路径文本，方便粘贴到终端。「复制路径」只复制纯文本，每行一个路径。
-- 粘贴到「拾光」时优先打开文件引用。纯剪贴板图片仅临时预览，关闭后清理，需要保留时先选「另存副本」。
+- 粘贴到「Mpic」时优先打开文件引用。纯剪贴板图片仅临时预览，关闭后清理，需要保留时先选「另存副本」。
 
 ## 格式与平台限制
 
@@ -88,17 +88,17 @@
 
 缩略图和适屏预览的长边上限分别为 420 和 2048 像素。原图解码有 320 MiB 的估算预算。若 100% 查看失败，会尽量保留已有预览。预览分辨率不影响导出。
 
-macOS 可从图库拖出文件，也可在「拾光 → 设置与默认打开方式…」中按格式设为默认应用。Windows 请用复制或导出，在系统「默认应用」中设置文件关联。
+macOS 可从图库拖出文件，也可在「Mpic → 设置与默认打开方式…」中按格式设为默认应用。Windows 请用复制或导出，在系统「默认应用」中设置文件关联。
 
 ## 更新与旧图库迁移
 
-首次手动安装后，正式版会在启动时检查更新，也可选「拾光 → 检查更新…」。点「下载并安装」后，应用下载更新包、校验签名和版本，安装后重启。更新只请求发布信息和更新资源，不上传图库、照片或文件路径。检查失败仍可离线浏览。
+首次手动安装后，正式版会在启动时检查更新，也可选「Mpic → 检查更新…」。点「下载并安装」后，应用下载更新包、校验签名和版本，安装后重启。更新只请求发布信息和更新资源，不上传图库、照片或文件路径。检查失败仍可离线浏览。
 
 应用内更新直接从 GitHub 获取签名更新包。开发构建可以检查更新，但只能由正式安装包执行安装。桌面测试脚本通过 `MPIC_DISABLE_UPDATE_CHECK=1` 禁用联网检查。
 
 macOS 从 0.5 升级会沿用已有图库、标记和偏好。新图库保存在 `~/Library/Application Support/com.ywandy.mpic/library.json`，同一时间只允许一个实例写入。
 
-从 0.4 升级时，若新图库不存在，拾光会只读导入旧文件夹、浏览位置、偏好、历史和标记。请保留 `~/Library/Preferences/com.ywandy.mpic.plist` 和 `~/Library/Application Support/mpic/`。照片离线时会在后续启动重新核验。导入出错请检查磁盘连接和权限。回退到 0.4 后只能看到旧数据。
+从 0.4 升级时，若新图库不存在，Mpic 会只读导入旧文件夹、浏览位置、偏好、历史和标记。请保留 `~/Library/Preferences/com.ywandy.mpic.plist` 和 `~/Library/Application Support/mpic/`。照片离线时会在后续启动重新核验。导入出错请检查磁盘连接和权限。回退到 0.4 后只能看到旧数据。
 
 ## 开发与发布
 
@@ -141,7 +141,7 @@ npm run package:mac
 
 [React 与 TypeScript 界面](src/) · [Rust 与 Tauri 2 后端](src-tauri/src/) · [macOS 原生桥接](src-tauri/native/) · [测试](Tests/)
 
-作者为 yewei。已安装版本可在「拾光 → 关于拾光」查看。0.6.2 曾通过 9 项前端测试、24 项 Rust 测试和 49 个桌面窗口检查点。0.6.1 在隔离图库验证了冷启动、打开空目录和重复打开中文目录。历史验收记录见 [0.6.0](docs/acceptance-0.6.0.md)、[0.5.0](docs/acceptance-0.5.0.md)、[0.4.0](docs/acceptance-0.4.0.md) 和 [首版](docs/acceptance.md)。
+作者为 yewei。已安装版本可在「Mpic → 关于 Mpic」查看。0.6.2 曾通过 9 项前端测试、24 项 Rust 测试和 49 个桌面窗口检查点。0.6.1 在隔离图库验证了冷启动、打开空目录和重复打开中文目录。历史验收记录见 [0.6.0](docs/acceptance-0.6.0.md)、[0.5.0](docs/acceptance-0.5.0.md)、[0.4.0](docs/acceptance-0.4.0.md) 和 [首版](docs/acceptance.md)。
 
 </details>
 

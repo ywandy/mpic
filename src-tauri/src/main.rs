@@ -25,7 +25,7 @@ unsafe extern "C" {
 
 fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let package = app.package_info();
-    let name = "拾光";
+    let name = package.name.as_str();
     let about = AboutMetadata {
         name: Some(name.into()),
         version: Some(package.version.to_string()),
@@ -339,7 +339,7 @@ fn main() {
             commands::cancel_export
         ])
         .build(context)
-        .expect("无法启动拾光")
+        .expect("无法启动 Mpic")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => send_paths(

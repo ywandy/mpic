@@ -46,7 +46,7 @@ function SettingsPage({ session, close }: { session: Session; close: () => void 
     <label className="setting"><input type="checkbox" checked={session.settings[name]} onChange={event => session.updateSettings({ [name]: event.target.checked })} />{label}</label>
   async function apply() {
     wait(true)
-    try { await api.setDefault(format); report(`已将「拾光」设为 ${format.toUpperCase()} 的默认应用。`) }
+    try { await api.setDefault(format); report(`已将「Mpic」设为 ${format.toUpperCase()} 的默认应用。`) }
     catch (error) { report(String(error)) }
     finally { wait(false) }
   }
@@ -87,7 +87,7 @@ function SettingsPage({ session, close }: { session: Session; close: () => void 
       </section>
       <section className="settings-section" aria-labelledby="settings-default-app">
         <h2 id="settings-default-app">默认打开方式</h2>
-        <p>选择要用「拾光」打开的文件格式，按系统提示确认。</p>
+        <p>选择要用「Mpic」打开的文件格式，按系统提示确认。</p>
         <footer><select aria-label="文件格式" value={format} disabled={pending} onChange={event => {choose(event.target.value); report('')}}>
       {formats.map(suffix => <option key={suffix} value={suffix}>{suffix.toUpperCase()}</option>)}
         </select><button className="mp-primary" disabled={pending} onClick={apply}>{pending ? '等待确认…' : '设为默认应用'}</button></footer>
@@ -108,7 +108,7 @@ function Welcome({ session, settings }: { session: Session; settings: () => void
   return <main className="welcome" data-tauri-drag-region="">
     <button className="gear" aria-label="设置与默认打开方式" title="设置与默认打开方式  ⌘," onClick={settings}><Cog size={18}/></button>
     <img alt="" src={new URL('../src-tauri/icons/shiguang.png', import.meta.url).href} draggable="false" />
-    <h1>拾光</h1><p>将图片、视频或文件夹拖到这里</p>
+    <h1>Mpic</h1><p>将图片、视频或文件夹拖到这里</p>
     <div><button className="mp-primary" onClick={session.chooseFiles} title="打开文件  ⌘O"><Images size={16}/>打开文件</button>
       <button onClick={() => session.addFolder()} title="添加文件夹  ⇧⌘O"><FolderPlus size={17}/>添加文件夹</button></div>
   </main>
@@ -130,7 +130,7 @@ function UpdateDialog({ session, update, close }: { session: Session; update: ap
   }
   return <dialog ref={dialog} className="preferences" aria-label="软件更新"
     onCancel={event => installing ? event.preventDefault() : close()}>
-    <h2>拾光 {update.version} 可用</h2>
+    <h2>Mpic {update.version} 可用</h2>
     {installing && <p role="status">正在下载、验证并安装更新…</p>}
     <footer>
       <button disabled={installing} onClick={close}>稍后</button>

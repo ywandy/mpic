@@ -64,7 +64,6 @@ svg { width: 1.3em; height: 1.3em; flex: none; stroke: currentColor; stroke-line
 }
 .glass:hover { background-color: #ffffff38; }
 .pill.small { height: 41px; font-size: 15px; padding: 0 19px; gap: 7px; }
-.pill.small span { margin-left: -7px; }
 .primary { background: var(--accent); color: #2a1b3d; }
 .primary:hover { background: #f2e4fc; }
 .intro { padding-block: clamp(52px, 8vh, 134px); margin-block: auto; }

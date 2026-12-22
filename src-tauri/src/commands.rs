@@ -697,9 +697,9 @@ pub async fn set_default(suffix: String) -> Result<(), String> {
         match status {
             0 => Ok(()),
             2 => Err("已取消更改。".into()),
-            _ => Err("系统未完成更改，请将「拾光」安装到应用程序后重试。".into()),
+            _ => Err("系统未完成更改，请将「Mpic」安装到应用程序后重试。".into()),
         }
     }
     #[cfg(not(target_os = "macos"))]
-    Err("请在系统的默认应用设置中选择拾光（mpic）。".into())
+    Err("请在系统的默认应用设置中选择「Mpic」。".into())
 }

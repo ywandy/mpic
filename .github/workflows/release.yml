@@ -1,4 +1,4 @@
-name: Release mpic
+name: Release Mpic
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm run test:rust
           npm run package:mac
-          COPYFILE_DISABLE=1 tar -czf dist/mpic.app.tar.gz -C dist mpic.app
+          COPYFILE_DISABLE=1 tar -czf dist/mpic.app.tar.gz -C dist Mpic.app
       - name: Build the Windows x64 installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -107,6 +107,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           downloads=$(node Scripts/release.mjs downloads)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "拾光 (mpic) $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Mpic $GITHUB_REF_NAME" \
             --notes "$downloads" --generate-notes dist/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
