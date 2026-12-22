@@ -1,5 +1,5 @@
-import * as api from './bridge'
-import { filterItems, freshQuery, groupFiles, locate, originals, retainedSelection, sameSelection, selectRange, viewerItems } from './browse'
+import * as api from './bridge.ts'
+import { filterItems, freshQuery, groupFiles, locate, originals, retainedSelection, sameSelection, selectRange, viewerItems } from './browse.ts'
 import type { FileEntry, Library, LibraryChange, Mark, MediaInfo, MediaItem, Query, Quick, RawCandidate, Settings, ViewerSeed } from './types'
 
 const inFolder = (root: string, path: string) => path === root || path.startsWith(root.replace(/[\\/]$/, '') + (root.includes('\\') ? '\\' : '/'))
@@ -14,6 +14,7 @@ export class Session {
   temporary = false
   clipboard = false
   viewing = false
+  filmstripCollapsed = false
   showRaw = false
   scanning = false
   scanError = ''
@@ -52,7 +53,8 @@ export class Session {
     this.fail = fail
   }
 
-  get settings() { return this.library.settings }
+  // Keep the latest broadcast intact while this window is saving an optimistic edit.
+  get settings() { return { ...this.library.settings, ...this.saving, ...this.pendingSettings } }
   get title() { return this.quick ? collectionNames[this.quick] : this.folder?.split(/[\\/]/).pop() || this.folder || '所选文件' }
   get current() { return this.items[this.index] }
   get hasSource() { return Boolean(this.folder || this.quick || this.files.length) }
@@ -89,7 +91,6 @@ export class Session {
         split: change.split ?? this.library.split, settings: change.settings ?? this.library.settings,
         removed: change.removed ? [...this.library.removed, ...change.removed] : this.library.removed }
     }
-    this.library.settings = { ...this.library.settings, ...this.saving, ...this.pendingSettings }
     if (gap || change.removed) {
       const removed = new Set(this.library.removed)
       this.files = this.files.filter(file => !removed.has(file.key))
@@ -129,11 +130,12 @@ export class Session {
       try {
         const change = await api.saveSettings(patch)
         this.saving = {}
-        await this.receive(change)
+        if (change.revision <= this.library.revision) this.notify()
+        else await this.receive(change)
       } catch (error) {
         this.saving = {}
         const latest = await api.loadLibrary()
-        this.library.settings = { ...latest.settings, ...this.pendingSettings }
+        if (latest.revision >= this.library.revision) this.library.settings = latest.settings
         this.notify()
         throw error
       }
@@ -145,9 +147,16 @@ export class Session {
     await this.save()
   }
 
+  toggleFilmstrip = () => {
+    this.filmstripCollapsed = !this.filmstripCollapsed
+    this.notify()
+  }
+
   updateSettings = (patch: Partial<Settings>) => {
+    if (this.viewing && patch.filmstripPosition && patch.filmstripPosition !== this.settings.filmstripPosition) {
+      this.filmstripCollapsed = false
+    }
     Object.assign(this.pendingSettings, patch)
-    this.library = { ...this.library, settings: { ...this.settings, ...patch } }
     clearTimeout(this.saveTimer)
     if (Object.keys(patch).length === 1 && 'gridWidth' in patch) this.saveTimer = window.setTimeout(this.save, 160)
     else void this.save()

@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -18,6 +18,20 @@ struct Package {
 
 #[derive(Default)]
 pub struct Pending(Mutex<Option<Package>>);
+
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub can_install: bool,
+}
+
+fn update_checks_disabled() -> bool {
+    std::env::var_os("MPIC_DISABLE_UPDATE_CHECK").is_some()
+}
+
+fn can_install_update() -> bool {
+    !cfg!(any(debug_assertions, feature = "smoke")) && !tauri::is_dev()
+}
 
 fn github_cli() -> Option<PathBuf> {
     #[cfg(windows)]
@@ -146,20 +160,19 @@ async fn latest(
 pub async fn check_update(
     app: AppHandle,
     pending: State<'_, Pending>,
-) -> Result<Option<String>, String> {
-    if cfg!(any(
-        debug_assertions,
-        feature = "smoke",
-        not(feature = "custom-protocol")
-    )) {
-        return Err("开发与测试版本不检查更新。".into());
+) -> Result<Option<UpdateInfo>, String> {
+    if update_checks_disabled() {
+        return Err("更新检查已禁用。".into());
     }
     let update = latest(&app)
         .await
         .map_err(|_| "无法获取更新。请检查网络、仓库访问权限及是否已有正式发布。")?;
-    let version = update.as_ref().map(|item| item.update.version.clone());
+    let info = update.as_ref().map(|item| UpdateInfo {
+        version: item.update.version.clone(),
+        can_install: can_install_update(),
+    });
     *pending.0.lock().unwrap() = update;
-    Ok(version)
+    Ok(info)
 }
 
 #[tauri::command]
@@ -168,6 +181,9 @@ pub async fn install_update(
     pending: State<'_, Pending>,
     version: String,
 ) -> Result<(), String> {
+    if !can_install_update() {
+        return Err("开发与测试版本不能安装更新。".into());
+    }
     let Package { mut update, gh } = pending
         .0
         .lock()

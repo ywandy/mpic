@@ -1,4 +1,4 @@
-mpic 官网样片
+拾光官网样片
 
 演示照片与桌面截图中的样片来自 Unsplash，按 Unsplash License 使用。
 https://unsplash.com/license
@@ -13,13 +13,4 @@ lagoon    https://images.unsplash.com/photo-1501785888041-af3ef285b470
 ridge    https://images.unsplash.com/photo-1519681393784-d120267933ba
 valley    https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05
 
-桌面截图另使用以下照片。截图由 mpic 前端载入示例文件及标记生成。
-
-https://images.unsplash.com/photo-1506905925346-21bda4d32df4
-https://images.unsplash.com/photo-1470770841072-f978cf4d019e
-https://images.unsplash.com/photo-1500530855697-b586d89ba3ee
-https://images.unsplash.com/photo-1510312305653-8ed496efae75
-https://images.unsplash.com/photo-1519904981063-b0cf448d479e
-https://images.unsplash.com/photo-1469474968028-56623f02e42e
-https://images.unsplash.com/photo-1470770903676-69b98201ea1c
-https://images.unsplash.com/photo-1511300636408-a63a89df3482
+桌面截图由拾光前端载入上述样片及示例标记生成。

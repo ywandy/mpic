@@ -40,7 +40,8 @@
 
 .mg-sidebar, .mg-main { display: flex; flex-direction: column; min-width: 0; }
 .mg-sidebar { width: 209px; padding: 0 10px; background: var(--panel); border-right: 1px solid var(--line); flex-shrink: 0; }
-.mg-brand { flex: 0 0 51px; padding: 0 10px 0 80px; text-align: right; font: 800 18px/51px ui-rounded, system-ui; letter-spacing: -.5px; }
+.mg-brand { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex: 0 0 51px; padding-right: 9px; font: 700 19px/1 var(--brand-font); letter-spacing: .06em; }
+.mg-brand::before { content: ''; width: 23px; height: 23px; background: url('../src-tauri/icons/shiguang.png') center / contain no-repeat; }
 .mg-sidebar nav { flex: 1; overflow: auto; scrollbar-width: thin; padding: 0 0 12px; }
 .mg-sidebar h3 { color: var(--muted); margin: 18px 0 4px 9px; font-size: 12px; font-weight: 500; }
 .mg-sidebar h3:first-child { margin-top: 6px; }
@@ -68,7 +69,7 @@
   --muted: var(--mac-secondary);
   --tint: var(--mac-selection);
 }
-:root[data-mac-material] .mg-brand { flex-basis: 43px; line-height: 40px; }
+:root[data-mac-material] .mg-brand { flex-basis: 43px; }
 :root[data-mac-material] .mg-sidebar nav { padding: 0 3px 12px; overflow-x: hidden; }
 :root[data-mac-material] .mg-sidebar :is(nav > button, .mg-branch) { border-radius: 12px; }
 :root[data-mac-material] .mg-branch button { background: transparent; }
@@ -93,7 +94,7 @@
   background: transparent;
 }
 :root[data-mac-sidebar][data-mac-material=glass] .mg-sidebar {
-  background: transparent;
+  background: var(--mac-sidebar-fill);
   box-shadow: 0 0 0 16px var(--bg);
   clip-path: inset(-8px 0 -8px -8px);
 }
@@ -113,10 +114,12 @@
 .mg-search input:focus-visible { outline: 0; }
 .mg-search input::placeholder { color: var(--muted); }
 .mg-search button { min-width: 20px; padding: 0; height: 22px; }
-.mg-header button[data-active=true], .mg-types .mg-reset, .mg-footer .mg-rating, .mg-footer button[aria-pressed=true] { color: var(--accent); }
+.mg-header button[data-active=true], .mg-types .mg-reset { color: var(--accent); }
+.mg-footer .mg-rating { color: var(--gold); }
+.mg-footer button[aria-pressed=true] { color: var(--heart); }
 .mg-layout { border-radius: 6px; padding: 1px; background: var(--hover); margin-left: 6px; }
 .mg-layout button { min-width: 27px; padding: 0; height: 23px; border-radius: 5px; }
-.mg-layout button[aria-pressed=true] { background: var(--pressed); }
+.mg-layout button[aria-pressed=true] { background: var(--bg); color: var(--accent); box-shadow: 0 1px 3px #0002; }
 .mg-types { height: 42px; padding: 0 18px 6px; gap: 5px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .mg-types button { height: 26px; padding: 0 11px; }
 .mg-types button:last-child { padding: 0 5px; color: var(--text); }
@@ -132,6 +135,7 @@
 .mg-content { position: relative; }
 .mg-tile { position: absolute; font-size: 12px; color: var(--muted); cursor: default; -webkit-user-drag: element; }
 .mg-image { position: relative; height: calc(100% - 22px); background: var(--panel); border-radius: 6px; display: grid; place-items: center; pointer-events: none; }
+.mg-thumbnail { display: contents; border-radius: inherit; }
 .mg-image img { width: 100%; height: 100%; min-height: 0; position: absolute; inset: 0; object-fit: cover; border-radius: inherit; }
 .mg-folder { -webkit-user-drag: none; }
 .mg-folder .mg-image { background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }

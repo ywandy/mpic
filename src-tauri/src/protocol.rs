@@ -1,4 +1,4 @@
-use crate::{access::Access, media};
+use crate::{access::Access, media, thumbnail_cache::ThumbnailCache};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -24,7 +24,11 @@ fn range(header: &str, length: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end.min(start.saturating_add(CHUNK - 1))))
 }
 
-pub fn respond(scope: &Access, request: Request<Vec<u8>>) -> Result<Response<Vec<u8>>, String> {
+pub fn respond(
+    scope: &Access,
+    request: Request<Vec<u8>>,
+    cache_root: Option<&Path>,
+) -> Result<Response<Vec<u8>>, String> {
     let decoded =
         percent_encoding::percent_decode_str(request.uri().path().trim_start_matches('/'))
             .decode_utf8()
@@ -41,6 +45,8 @@ pub fn respond(scope: &Access, request: Request<Vec<u8>>) -> Result<Response<Vec
     let path = fields.next().ok_or("文件路径无效")?;
     let file = scope.file(path, version)?;
     let path = Path::new(path);
+    let cache = cache_root.map(|root| ThumbnailCache::new(root.to_owned()));
+    let cache_enabled = cache.is_some() && limit == 420;
     let mut response = Response::builder()
         .header("Access-Control-Allow-Origin", "*")
         .header("X-Content-Type-Options", "nosniff");
@@ -93,38 +99,51 @@ pub fn respond(scope: &Access, request: Request<Vec<u8>>) -> Result<Response<Vec
             .map_err(|err| err.to_string())?;
         bytes
     } else {
-        let (bytes, mime) = if limit == 0
-            && file.bytes <= 96 * 1024 * 1024
-            && matches!(
-                path.extension()
-                    .and_then(|ext| ext.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "jpg" | "jpeg" | "jpe" | "png" | "webp"
-            ) {
-            let info = media::info(path)?;
-            let pixels = info["width"]
-                .as_u64()
-                .unwrap_or(0)
-                .saturating_mul(info["height"].as_u64().unwrap_or(0));
-            if pixels == 0 || pixels > 320 * 1024 * 1024 / 8 {
-                return Err("原图超过内存预算".into());
-            }
-            let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-            let mime = match image::guess_format(&bytes) {
-                Ok(image::ImageFormat::Jpeg) => "image/jpeg",
-                Ok(image::ImageFormat::Png) => "image/png",
-                Ok(image::ImageFormat::WebP) => "image/webp",
-                _ => return Err("文件格式不匹配".into()),
+        let (bytes, mime) =
+            if let Some(cached) = cache.as_ref().and_then(|cache| cache.load(&file, limit)) {
+                cached
+            } else if limit == 0
+                && file.bytes <= 96 * 1024 * 1024
+                && matches!(
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "jpg" | "jpeg" | "jpe" | "png" | "webp"
+                )
+            {
+                let info = media::info(path)?;
+                let pixels = info["width"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .saturating_mul(info["height"].as_u64().unwrap_or(0));
+                if pixels == 0 || pixels > 320 * 1024 * 1024 / 8 {
+                    return Err("原图超过内存预算".into());
+                }
+                let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+                let mime = match image::guess_format(&bytes) {
+                    Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+                    Ok(image::ImageFormat::Png) => "image/png",
+                    Ok(image::ImageFormat::WebP) => "image/webp",
+                    _ => return Err("文件格式不匹配".into()),
+                };
+                (bytes, mime.to_owned())
+            } else {
+                let rendered = media::render(path, limit)?;
+                if let Some(cache) = cache.as_ref() {
+                    cache.store(&file, limit, &rendered.0);
+                }
+                rendered
             };
-            (bytes, mime.to_owned())
-        } else {
-            media::render(path, limit)?
-        };
-        response = response
-            .header("Content-Type", mime)
-            .header("Cache-Control", "private, max-age=3600");
+        response = response.header("Content-Type", mime).header(
+            "Cache-Control",
+            if cache_enabled {
+                "private, max-age=31536000, immutable"
+            } else {
+                "private, max-age=3600"
+            },
+        );
         bytes
     };
     response
@@ -159,12 +178,44 @@ mod tests {
                 .body(Vec::new())
                 .unwrap()
         };
-        assert!(respond(&scope, request()).is_err());
+        assert!(respond(&scope, request(), None).is_err());
         scope.allow_files(std::slice::from_ref(&item));
-        let response = respond(&scope, request()).unwrap();
+        let response = respond(&scope, request(), None).unwrap();
         assert_eq!(response.status(), 206);
         assert_eq!(response.body(), b"ell");
         std::fs::write(path, b"changed").unwrap();
-        assert!(respond(&scope, request()).is_err());
+        assert!(respond(&scope, request(), None).is_err());
+    }
+
+    #[test]
+    fn thumbnail_request_populates_and_reuses_cache() {
+        let scope = Access::default();
+        let source = tempfile::tempdir().unwrap();
+        let path = source.path().join("preview.jpg");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../Tests/fixtures/exposure.jpg"),
+            &path,
+        )
+        .unwrap();
+        let item = crate::catalog::entry(&path).unwrap();
+        let encoded =
+            percent_encoding::utf8_percent_encode(&item.path, percent_encoding::NON_ALPHANUMERIC);
+        let request = || {
+            Request::get(format!("media://localhost/420:{}:{encoded}", item.version))
+                .body(Vec::new())
+                .unwrap()
+        };
+        scope.allow_files(std::slice::from_ref(&item));
+        let cache = tempfile::tempdir().unwrap();
+        let first = respond(&scope, request(), Some(cache.path())).unwrap();
+        assert!(first.body().starts_with(b"\xff\xd8") || first.body().starts_with(b"\x89PNG"));
+        let cached = walkdir::WalkDir::new(cache.path())
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_file())
+            .count();
+        assert_eq!(cached, 1);
+        let second = respond(&scope, request(), Some(cache.path())).unwrap();
+        assert_eq!(second.body(), first.body());
     }
 }

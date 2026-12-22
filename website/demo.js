@@ -139,6 +139,6 @@ document.querySelectorAll('.steps details').forEach(step => {
   step.ontoggle = () => {
     if (!step.open) return
     preview.href = screenshot.src = `assets/${step.dataset.image}.jpg`
-    screenshot.alt = 'mpic 桌面截图，' + step.querySelector('summary').textContent
+    screenshot.alt = '拾光桌面截图，' + step.querySelector('summary').textContent
   }
 })

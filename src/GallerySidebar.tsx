@@ -73,7 +73,7 @@ export function GallerySidebar({ gallery, context }: SidebarProps) {
   const { folder, settings, quick } = gallery
   const temporary = gallery.temporaryRoot
   return <aside className="mg-sidebar" aria-label="图库来源">
-    <div className="mg-brand" data-tauri-drag-region="">mpic</div>
+    <div className="mg-brand" data-tauri-drag-region="">拾光</div>
     <nav>
       <h3>快速访问</h3>
       {collections.map(([key, label, Icon]) => <button key={key} aria-current={quick === key}

@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--canvas);
   color: var(--text);
   font: 13px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   font-variant-numeric: tabular-nums;
@@ -34,16 +34,25 @@
   white-space: nowrap;
 }
 
-.vw-root button:hover:not(:disabled), .vw-root button[aria-expanded=true] { background: var(--hover); }
+.vw-root button:hover:not(:disabled), .vw-popup > button[aria-expanded=true] { background: var(--hover); }
 .vw-root button:active:not(:disabled) { background: var(--pressed); }
 .vw-root button:disabled { opacity: .45; cursor: default; }
 .vw-root button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vw-root button[aria-pressed=true] { color: var(--accent); }
 .vw-root button > svg { flex: none; }
 .vw-root hr { margin: 0; width: 100%; border: 0; border-top: 1px solid var(--line); }
-.vw-main { flex: 1; min-height: 0; position: relative; display: flex; padding-top: 58px; }
+.vw-main {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: grid;
+  grid-template: "canvas info" minmax(0, 1fr) "strip strip" auto / minmax(0, 1fr) auto;
+  padding-top: 58px;
+}
+[data-filmstrip=left] .vw-main { grid-template: "strip canvas info" minmax(0, 1fr) / auto minmax(0, 1fr) auto; }
+[data-filmstrip=right] .vw-main { grid-template: "canvas info strip" minmax(0, 1fr) / minmax(0, 1fr) auto auto; }
 .vw-tools, .vw-strip, .vw-inspector { background: var(--panel); }
-.vw-tools, .vw-strip, .vw-line, .vw-stars, .vw-pair { display: flex; align-items: center; }
+.vw-tools, .vw-line, .vw-stars, .vw-pair { display: flex; align-items: center; }
 .vw-tools {
   position: absolute;
   inset: 0 0 auto;
@@ -83,7 +92,7 @@
 .vw-menu hr { margin: 4px 0; }
 .vw-menu .vw-stars { justify-content: center; }
 .vw-menu .vw-stars button { width: 36px; height: 32px; }
-.vw-canvas { position: relative; display: flex; flex: 1; min-width: 0; }
+.vw-canvas { grid-area: canvas; position: relative; display: flex; min-width: 0; min-height: 0; container-type: inline-size; }
 .vw-dock {
   position: absolute;
   bottom: 16px;
@@ -118,7 +127,15 @@
 :root[data-mac-material] .vw-dock button[aria-pressed=true]:not(.vw-favorite) { background: var(--tint); }
 .vw-root[data-immersive=false] .vw-canvas[data-movie=true] { padding-bottom: 68px; }
 .vw-canvas[data-movie=true] .vw-dock { bottom: 10px; }
+.vw-root[data-immersive=false][data-filmstrip=bottom] .vw-dock { bottom: 32px; }
+.vw-root[data-immersive=false][data-filmstrip=bottom] .vw-canvas[data-movie=true] { padding-bottom: 90px; }
 .vw-root[data-immersive=true] .vw-canvas[data-movie=true] .vw-dock { bottom: 78px; }
+@container (max-width: 510px) {
+  .vw-dock { gap: 1px; }
+  .vw-dock button { min-width: 32px; padding-inline: 4px; }
+  .vw-dock .vw-scale { min-width: 42px; }
+  .vw-dock i { margin-inline: 3px; }
+}
 .vw-stage {
   position: relative;
   flex: 1;
@@ -143,7 +160,8 @@
 .vw-failure strong { color: var(--text); font-size: 15px; }
 .vw-root .vw-action { padding: 0 12px; height: 27px; gap: 6px; background: var(--pressed); }
 .vw-inspector {
-  flex: 0 0 252px;
+  grid-area: info;
+  width: 252px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -169,13 +187,48 @@
 .vw-inspector dl { display: grid; margin: 0; grid-template-columns: 36px minmax(0, 1fr); gap: 14px 12px; width: 100%; }
 .vw-inspector dl div { display: contents; }
 .vw-inspector dd { margin: 0; font-weight: 500; }
-.vw-strip { flex: 0 0 82px; padding: 0 16px; gap: 8px; border-top: 1px solid var(--line); }
-.vw-track { flex: 1; min-width: 0; overflow: auto hidden; scrollbar-width: none; overscroll-behavior: none; }
+.vw-rail { grid-area: strip; position: relative; min-width: 0; min-height: 0; }
+.vw-root .vw-strip-toggle {
+  position: absolute;
+  top: calc(50% - 24px);
+  min-width: 0;
+  width: 24px;
+  height: 48px;
+  padding: 0;
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 2px 8px #0002;
+}
+.vw-root .vw-strip-toggle:hover:not(:disabled), .vw-root .vw-strip-toggle:focus-visible {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--panel), var(--text) 10%);
+  outline-offset: -3px;
+}
+[data-filmstrip=bottom] .vw-strip-toggle { width: 48px; height: 24px; left: calc(50% - 24px); top: -16px; }
+[data-filmstrip=bottom] .vw-strip-toggle[aria-expanded=false] { top: -24px; border-radius: 9px 9px 0 0; }
+[data-filmstrip=left] .vw-strip-toggle { right: -20px; }
+[data-filmstrip=left] .vw-strip-toggle[aria-expanded=false] { right: -24px; border-radius: 0 9px 9px 0; }
+[data-filmstrip=right] .vw-strip-toggle { left: -20px; }
+[data-filmstrip=right] .vw-strip-toggle[aria-expanded=false] { left: -24px; border-radius: 9px 0 0 9px; }
+[data-filmstrip=left] .vw-strip-toggle svg { rotate: 90deg; }
+[data-filmstrip=right] .vw-strip-toggle svg { rotate: -90deg; }
+.vw-strip-toggle[aria-expanded=false] svg { transform: rotate(180deg); }
+[data-filmstrip=right] .vw-inspector { padding-right: 28px; }
+.vw-strip { height: 100%; }
+[data-filmstrip=bottom] .vw-strip { height: 82px; padding: 0 16px; border-top: 1px solid var(--line); }
+[data-filmstrip=left] .vw-strip { border-right: 1px solid var(--line); }
+[data-filmstrip=right] .vw-strip { border-left: 1px solid var(--line); }
+.vw-track { display: flex; height: 100%; overflow: auto hidden; scrollbar-width: none; overscroll-behavior: none; }
 .vw-track::-webkit-scrollbar { display: none; }
-.vw-track > div { height: 66px; position: relative; margin: auto; }
+.vw-track > div { flex: none; height: 66px; position: relative; margin: auto; }
+.vw-root:not([data-filmstrip=bottom]) .vw-strip { width: 94px; padding: 12px 0; }
+.vw-root:not([data-filmstrip=bottom]) .vw-track { flex-direction: column; overflow: hidden auto; }
+.vw-root:not([data-filmstrip=bottom]) .vw-track > div { width: 84px; }
 .vw-track .vw-thumb {
   position: absolute;
-  top: 7px;
+  inset: 7px auto auto 7px;
   width: 70px;
   height: 52px;
   padding: 0;
@@ -210,7 +263,9 @@
   .vw-root .vw-tools, .vw-root .vw-dock {
     transition: opacity var(--quick), transform var(--quick) var(--ease), background-color var(--quick), color var(--quick);
   }
-  .vw-strip { animation: mp-rise var(--enter) var(--ease); }
+  [data-filmstrip=bottom] .vw-strip { animation: mp-rise var(--quick) var(--ease); }
+  [data-filmstrip=left] .vw-strip { --slide: -8px; }
+  .vw-root:not([data-filmstrip=bottom]) .vw-strip { animation: mp-panel var(--quick) var(--ease); }
   .vw-stage > img:first-child:not([hidden]) { animation: vw-photo var(--quick) var(--ease); }
   .vw-favorite[aria-pressed=true] svg { animation: vw-heart var(--enter) var(--ease); }
   @keyframes vw-heart { 40% { scale: 1.16; } }

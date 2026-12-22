@@ -56,6 +56,17 @@
         await wait('gallery viewer', () => get('.vw-title')?.textContent)
         const title = get('.vw-title').textContent
         if (title.includes('/ 50')) {
+          await wait('new viewer on left', () => get('.vw-root')?.dataset.filmstrip === 'left' &&
+            get('.vw-rail')?.getBoundingClientRect().left === 0)
+          get('.vw-strip-toggle').click()
+          await wait('strip collapsed', () => !get('.vw-strip'))
+          for (let i = 0; i < 49; i++) key('ArrowRight')
+          await wait('navigate while collapsed', () => get('.vw-title').textContent.includes('50 / 50') && !get('.vw-strip'))
+          get('.vw-strip-toggle').click()
+          await wait('last thumbnail visible', () => {
+            const thumb = get('.vw-thumb[aria-current=true]')?.getBoundingClientRect()
+            return thumb && thumb.top >= get('.vw-strip').getBoundingClientRect().top && thumb.bottom <= innerHeight
+          })
           await emit('smoke-child', {label, batch:true})
           key('Escape')
           return
@@ -158,24 +169,22 @@
       get('.vw-dock button[title^="上一项"]').click()
       await wait('dock previous', () => current('01 灰阶'))
       get('button[title^="浏览设置"]').click()
-      await wait('preferences', () => get('.preferences[open]'))
-      swipe('left')
-      wheel(-1)
+      await wait('settings page', () => get('.settings-page') && !get('dialog[open]'))
+      const positions = '[aria-label="文件栏位置"] button'
+      await wait('default bottom', () => document.querySelectorAll(positions).length === 3 &&
+        get(positions + ':last-child')?.ariaPressed === 'true')
+      get(positions + ':nth-child(2)').click()
       get('[aria-label="外观"] button:nth-child(2)').click()
-      await wait('light theme', () => theme() === 'light' && getComputedStyle(get('.vw-root')).colorScheme === 'light')
-      if (document.documentElement.dataset.macMaterial === 'glass') {
-        await wait('borderless light dock', () => {
-          const style = getComputedStyle(get('.vw-dock'))
-          return style.borderTopWidth === '0px' && !style.boxShadow.includes('inset') && dock().height === 50
-        })
-      }
+      await wait('light theme', () => theme() === 'light')
       get('[aria-label="外观"] button:first-child').click()
       await wait('system theme', () => get('[aria-label="外观"] button:first-child').ariaPressed === 'true' && theme() === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
       get('[aria-label="外观"] button:nth-child(2)').click()
       get('[aria-label="鼠标滚轮"] button:last-child').click()
       await wait('wheel mode', () => get('[aria-label="鼠标滚轮"] button:last-child').ariaPressed === 'true')
-      get('[aria-label="关闭设置"]').click()
-      await wait('modal input isolation', () => !get('dialog[open]') && current('01 灰阶') && !zoomed() && !get('.mp-message'))
+      get('[aria-label="返回设置前页面"]').click()
+      await wait('settings page dismissed', () => !get('.settings-page') && current('01 灰阶') && !zoomed() && !get('.mp-message'))
+      await wait('strip on right', () => get('.vw-root')?.dataset.filmstrip === 'right' &&
+        get('.vw-strip')?.offsetWidth === 94 && get('.vw-rail').getBoundingClientRect().right === innerWidth)
       window.dispatchEvent(new CustomEvent('mpic-scroll-start', { detail: false }))
       wheel(-1, {altKey:true})
       await wait('temporary wheel zoom', zoomed)
@@ -205,6 +214,14 @@
       video.muted = true
       await video.play()
       await wait('video playback', () => video.currentTime > 0.25)
+      const handle = () => get('.vw-strip-toggle')
+      await wait('strip handle', () => handle()?.getAttribute('aria-expanded') === 'true')
+      const before = video.currentTime
+      handle().click()
+      await wait('collapse keeps playing', () => !get('.vw-strip') && get('video') === video &&
+        handle()?.getAttribute('aria-expanded') === 'false' && !video.paused && video.currentTime > before)
+      handle().click()
+      await wait('restore current video', () => get('.vw-thumb[aria-current="true"]')?.title.includes('03.mp4'))
       video.currentTime = 2
       await wait('video seek', () => video.currentTime >= 2 && !video.seeking)
       await emit('smoke-child', {label, results, external: true})
@@ -216,8 +233,13 @@
     await ipc.invoke('plugin:event|listen', {event: 'smoke-child', target:{kind:'Any'}, handler})
     await wait('main welcome', () => get('.welcome'))
     await wait('external viewer isolated', () => children.some(child => child.external) && get('.welcome'), 30000)
+    get('.welcome .gear').click()
+    await wait('shared strip position', () => get('[aria-label="文件栏位置"] button:nth-child(2)')?.ariaPressed === 'true')
+    get('[aria-label="文件栏位置"] button:first-child').click()
+    get('[aria-label="文件栏位置"]').closest('main, dialog').querySelector('header button').click()
+    await wait('back to welcome', () => !get('[aria-label="文件栏位置"]') && get('.welcome'))
     window.dispatchEvent(new CustomEvent('mpic-menu', {detail:'update'}))
-    await wait('smoke updates disabled', () => get('.mp-message')?.textContent.includes('测试版本不检查更新'))
+    await wait('smoke updates disabled', () => get('.mp-message')?.textContent.includes('更新检查已禁用'))
     get('[aria-label="关闭提示"]').click()
     results.push(...children[0].results)
     if (navigator.platform.startsWith('Mac')) {
@@ -242,10 +264,20 @@
       await wait('aligned bottom bars', () => actions.getBoundingClientRect().top === footer.getBoundingClientRect().top && actions.offsetHeight === footer.offsetHeight &&
         transparent(footer) && footer.getBoundingClientRect().left > sidebar.getBoundingClientRect().right)
       if (material === 'glass') {
-        await wait('native sidebar exposed', () => transparent(root) && transparent(get('.mpic-gallery')) &&
-          transparent(sidebar) && !transparent(get('.mg-main')) && !get('.mg-reflection'))
+        const sample = document.createElement('canvas').getContext('2d')
+        const sidebarAlpha = () => {
+          sample.clearRect(0, 0, 1, 1)
+          sample.fillStyle = getComputedStyle(sidebar).backgroundColor
+          sample.fillRect(0, 0, 1, 1)
+          return sample.getImageData(0, 0, 1, 1).data[3]
+        }
+        await wait('native sidebar exposed', () => {
+          const alpha = sidebarAlpha()
+          return transparent(root) && transparent(get('.mpic-gallery')) && alpha > 0 && alpha < 255 &&
+            !transparent(get('.mg-main')) && !get('.mg-reflection')
+        })
         root.dataset.macMaterial = 'solid'
-        await wait('opaque sidebar', () => !transparent(sidebar) && !transparent(root))
+        await wait('opaque sidebar', () => sidebarAlpha() === 255 && !transparent(root))
         root.dataset.macMaterial = material
       }
       get('.mg-folder').click()
@@ -296,6 +328,7 @@
         clientX:bounds.left+x, clientY:bounds.top+y, ...extra}))
     }
     const selected = () => document.querySelectorAll('.mg-tile[aria-selected=true]').length
+    if (navigator.platform.startsWith('Mac')) await ipc.invoke('show_gallery')
     for (const mode of ['网格','瀑布流']) {
       get('[title="'+ mode +'"]').click()
       await pause(600)

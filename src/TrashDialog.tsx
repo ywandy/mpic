@@ -5,8 +5,8 @@ import { cancelTrash, moveToTrash } from './bridge'
 
 export const bin = navigator.platform.startsWith('Win') ? '回收站' : '废纸篓'
 
-function FileLine({ file, note }: { file: FileEntry; note?: string }) {
-  return <li><strong>{file.name}</strong>{note && <em>{note}</em>}<div>{file.path}</div></li>
+function FileLine({ file }: { file: FileEntry }) {
+  return <li><strong>{file.name}</strong><div>{file.path}</div></li>
 }
 
 export function TrashDialog({ plan, close }: { plan: Confirmation; close: (notice?: string) => void }) {
@@ -57,12 +57,11 @@ export function TrashDialog({ plan, close }: { plan: Confirmation; close: (notic
       <p aria-live="polite">{plan.rows.length} 项，{move.length} 个文件</p>
       <div className="trash-list">
         <h3>将移走</h3><ul>{move.map(file => <FileLine key={file.key} file={file} />)}</ul>
-        {keep.length > 0 && <><h3>保留</h3><ul>{keep.map(({ file, unconfirmed }) =>
-          <FileLine key={file.key} file={file} note={unconfirmed ? '此处无法确认配对' : undefined} />)}</ul></>}
+        {keep.length > 0 && <><h3>保留</h3><ul>{keep.map(({ file }) =>
+          <FileLine key={file.key} file={file} />)}</ul></>}
       </div>
       {!!optional.length && <label className="setting"><input type="checkbox" checked={include} disabled={busy}
         onChange={event => setInclude(event.target.checked)} />同时移走配对的 {plan.rows[optional[0]].other?.isRaw ? 'RAW' : 'JPG'}（{optional.length} 个）</label>}
-      <p>可在{bin}中还原原件。移走后将清除对应的标记、星级和最近浏览记录。</p>
       <footer>
         <button ref={cancel} disabled={busy} onClick={dismiss}>取消</button>
         <button className="trash-confirm" disabled={busy} onClick={confirm}>{busy ? '正在移走…' : `移到${bin}`}</button>

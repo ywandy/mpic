@@ -4,7 +4,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { manifest, prepare, releaseVersion } from '../Scripts/release.mjs'
+import { downloads, manifest, prepare, releaseVersion } from '../Scripts/release.mjs'
 
 test('只接受递增的正式版本标签', () => {
   assert.equal(releaseVersion('v1.10.0', 'v1.9.9'), '1.10.0')
@@ -12,6 +12,15 @@ test('只接受递增的正式版本标签', () => {
     assert.throws(() => releaseVersion(tag))
   }
   for (const tag of ['v1.1.9', 'v1.2.0']) assert.throws(() => releaseVersion(tag, 'v1.2.0'))
+})
+
+test('Release 直连和代理指向当前标签的同一份安装包', () => {
+  const notes = downloads('1.2.3')
+  for (const name of ['mpic-macOS-universal.dmg', 'mpic-macOS-universal.zip', 'mpic-windows-x64-setup.exe']) {
+    const url = `https://github.com/ywandy/mpic/releases/download/v1.2.3/${name}`
+    assert.ok(notes.includes(`](${url})`))
+    assert.ok(notes.includes(`](https://gh-pxy.ywandy.top/${url})`))
+  }
 })
 
 test('发布版本同步到构建配置和 Cargo 锁文件', context => {
@@ -47,7 +56,7 @@ test('使用临时 Tauri 密钥验证跨平台清单，拒绝缺包、版本冒�
   }
   const {platforms} = manifest(directory, '1.2.3', key)
   assert.deepEqual(platforms['darwin-aarch64'], platforms['darwin-x86_64'])
-  assert.match(platforms['windows-x86_64'].url, /\/v1\.2\.3\/mpic-windows-x64-setup\.exe$/)
+  assert.equal(platforms['windows-x86_64'].url, 'https://github.com/ywandy/mpic/releases/download/v1.2.3/mpic-windows-x64-setup.exe')
   assert.throws(() => manifest(directory, '1.2.4', key))
   writeFileSync(join(directory, packages[0]), 'tampered')
   assert.throws(() => manifest(directory, '1.2.3', key))

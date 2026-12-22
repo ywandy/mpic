@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useReducer } from 'react'
 import { createRoot } from 'react-dom/client'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { FolderPlus, Images, Monitor, Moon, Settings as Cog, Sun, X } from 'lucide-react'
+import { ArrowLeft, FolderPlus, Images, Monitor, Moon, Settings as Cog, Sun, Trash2, X } from 'lucide-react'
 import { Gallery } from './Gallery'
 import { Viewer } from './Viewer'
 import { TrashDialog } from './TrashDialog'
@@ -20,6 +20,7 @@ const viewer = frame.label !== 'main'
 const closeViewer = () => { void frame.close().catch(api.notifyError) }
 const formats = ['jpg','png','gif','tiff','bmp','webp','heic','heif','avif','dng','arw','cr2','cr3','nef','raf','rw2','mp4','mov','m4v']
 const appearances = [['system', '跟随系统', Monitor], ['light', '浅色', Sun], ['dark', '深色', Moon]] as const
+const filmstripPositions = [['left', '左侧'], ['right', '右侧'], ['bottom', '底部']] as const
 
 function useAppearance(theme?: Settings['theme']) {
   useLayoutEffect(() => {
@@ -36,54 +37,84 @@ function useAppearance(theme?: Settings['theme']) {
   }, [theme])
 }
 
-function Preferences({ session, close }: { session: Session; close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null)
+function SettingsPage({ session, close }: { session: Session; close: () => void }) {
   const [format, choose] = useState('jpg')
   const [message, report] = useState('')
   const [pending, wait] = useState(false)
-  useEffect(() => { ref.current?.showModal() }, [])
+  const [clearing, setClearing] = useState(false)
   const option = (name: 'autoAdvance' | 'historyEnabled', label: string) =>
     <label className="setting"><input type="checkbox" checked={session.settings[name]} onChange={event => session.updateSettings({ [name]: event.target.checked })} />{label}</label>
   async function apply() {
     wait(true)
-    try { await api.setDefault(format); report(`已将 mpic 设为 ${format.toUpperCase()} 的默认应用。`) }
+    try { await api.setDefault(format); report(`已将「拾光」设为 ${format.toUpperCase()} 的默认应用。`) }
     catch (error) { report(String(error)) }
     finally { wait(false) }
   }
-  return <dialog ref={ref} className="preferences" aria-label="设置" onCancel={close}>
-    <header><h2>浏览设置</h2><button aria-label="关闭设置" onClick={close}><X size={17}/></button></header>
+  async function clearCache() {
+    setClearing(true)
+    try { await api.clearThumbnailCache(); report('小图缓存已清理。') }
+    catch (error) { report(String(error)) }
+    finally { setClearing(false) }
+  }
+  return <main className="settings-page">
+    <div className="settings-shell">
+      <header className="settings-header">
+        <button className="settings-back" aria-label="返回设置前页面" onClick={close}><ArrowLeft size={17}/><span>返回</span></button>
+        <h1>设置</h1>
+        <span aria-hidden="true" />
+      </header>
+      <section className="settings-section" aria-labelledby="settings-browse">
+        <h2 id="settings-browse">浏览</h2>
     <div className="pref-row"><span>外观</span><div role="group" aria-label="外观">
       {appearances.map(([theme, label, Icon]) => <button key={theme} aria-pressed={session.settings.theme === theme}
         onClick={() => session.updateSettings({ theme })}><Icon size={15}/>{label}</button>)}
+    </div></div>
+    <div className="pref-row pref-filmstrip"><span>文件栏位置</span><div role="group" aria-label="文件栏位置">
+      {filmstripPositions.map(([filmstripPosition, label]) => <button key={filmstripPosition}
+        aria-pressed={session.settings.filmstripPosition === filmstripPosition}
+        onClick={() => session.updateSettings({ filmstripPosition })}>
+        <span className="pref-layout" data-position={filmstripPosition} aria-hidden="true"><i/><i/><i/></span>
+        {label}
+      </button>)}
     </div></div>
     <div className="pref-row"><span>鼠标滚轮</span><div role="group" aria-label="鼠标滚轮">
       <button aria-pressed={!session.settings.wheelNavigates} onClick={() => session.updateSettings({ wheelNavigates: false })}>缩放图片</button>
       <button aria-pressed={session.settings.wheelNavigates} onClick={() => session.updateSettings({ wheelNavigates: true })}>切换图片</button>
     </div></div>
-    <p className="pref-help">按住 Option（Alt）滚动可临时切换功能。<br/>双指捏合缩放，适屏时横扫换图，放大后滑动平移。<br/>macOS 三指左右换图，上下缩放，系统手势优先。</p>
     {option('autoAdvance', '收藏或淘汰后自动切到下一张')}
     {option('historyEnabled', '记录图库最近浏览的 100 项')}
-    <hr />
-    <h2>默认打开方式</h2>
-    <p>选择要用 mpic 打开的文件格式，按系统提示确认。</p>
-    <footer><select aria-label="文件格式" value={format} disabled={pending} onChange={event => {choose(event.target.value); report('')}}>
+        <p className="pref-help">按住 Option（Alt）滚动可临时切换功能。双指捏合缩放，适屏时横扫换图，放大后滑动平移。</p>
+      </section>
+      <section className="settings-section" aria-labelledby="settings-default-app">
+        <h2 id="settings-default-app">默认打开方式</h2>
+        <p>选择要用「拾光」打开的文件格式，按系统提示确认。</p>
+        <footer><select aria-label="文件格式" value={format} disabled={pending} onChange={event => {choose(event.target.value); report('')}}>
       {formats.map(suffix => <option key={suffix} value={suffix}>{suffix.toUpperCase()}</option>)}
-    </select><button className="mp-primary" disabled={pending} onClick={apply}>{pending ? '等待确认…' : '设为默认应用'}</button></footer>
-    {message && <p role="status">{message}</p>}
-  </dialog>
+        </select><button className="mp-primary" disabled={pending} onClick={apply}>{pending ? '等待确认…' : '设为默认应用'}</button></footer>
+      </section>
+      <section className="settings-section" aria-labelledby="settings-cache">
+        <h2 id="settings-cache">缓存</h2>
+        <div className="settings-action">
+          <div><strong>小图缓存</strong><p>网格、瀑布流和底片带共用 420px 小图缓存。</p></div>
+          <button disabled={clearing} onClick={clearCache}><Trash2 size={15}/>{clearing ? '清理中…' : '清理小图缓存'}</button>
+        </div>
+      </section>
+      {message && <p className="settings-status" role="status">{message}</p>}
+    </div>
+  </main>
 }
 
 function Welcome({ session, settings }: { session: Session; settings: () => void }) {
   return <main className="welcome" data-tauri-drag-region="">
     <button className="gear" aria-label="设置与默认打开方式" title="设置与默认打开方式  ⌘," onClick={settings}><Cog size={18}/></button>
-    <img alt="" src={new URL('../src-tauri/icons/icon.png', import.meta.url).href} draggable="false" />
-    <h1>mpic</h1><p>将图片、视频或文件夹拖到这里</p>
+    <img alt="" src={new URL('../src-tauri/icons/shiguang.png', import.meta.url).href} draggable="false" />
+    <h1>拾光</h1><p>将图片、视频或文件夹拖到这里</p>
     <div><button className="mp-primary" onClick={session.chooseFiles} title="打开文件  ⌘O"><Images size={16}/>打开文件</button>
       <button onClick={() => session.addFolder()} title="添加文件夹  ⇧⌘O"><FolderPlus size={17}/>添加文件夹</button></div>
   </main>
 }
 
-function UpdateDialog({ session, version, close }: { session: Session; version: string; close: () => void }) {
+function UpdateDialog({ session, update, close }: { session: Session; update: api.UpdateInfo; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [installing, setInstalling] = useState(false)
   useEffect(() => { dialog.current?.showModal() }, [])
@@ -91,7 +122,7 @@ function UpdateDialog({ session, version, close }: { session: Session; version: 
     setInstalling(true)
     try {
       await session.flushBeforeUpdate()
-      await api.installUpdate(version)
+      await api.installUpdate(update.version)
     } catch (error) {
       close()
       api.notifyError(error)
@@ -99,11 +130,11 @@ function UpdateDialog({ session, version, close }: { session: Session; version: 
   }
   return <dialog ref={dialog} className="preferences" aria-label="软件更新"
     onCancel={event => installing ? event.preventDefault() : close()}>
-    <h2>mpic {version} 可用</h2>
-    <p role="status">{installing ? '正在下载、验证并安装更新…' : '更新完成后，mpic 将重新启动。'}</p>
+    <h2>拾光 {update.version} 可用</h2>
+    {installing && <p role="status">正在下载、验证并安装更新…</p>}
     <footer>
       <button disabled={installing} onClick={close}>稍后</button>
-      <button disabled={installing} className="mp-primary" onClick={install}>下载并安装</button>
+      {update.can_install && <button disabled={installing} className="mp-primary" onClick={install}>下载并安装</button>}
     </footer>
   </dialog>
 }
@@ -117,7 +148,7 @@ function App() {
   const [plan, setPlan] = useState<Confirmation>()
   const preparing = useRef(false)
   function trash() {
-    if (!session || session.clipboard || preparing.current || document.querySelector('dialog[open]')) return
+    if (!session || showSettings || session.clipboard || preparing.current || document.querySelector('dialog[open]')) return
     const items = viewer ? (session.current ? [session.current] : []) : session.actionItems
     if (!items.length) return
     preparing.current = true
@@ -126,16 +157,16 @@ function App() {
   }
   const [exporting, setExport] = useState<MediaItem[]>()
   const [dropping, setDropping] = useState(false)
-  const [updateVersion, setUpdateVersion] = useState<string>()
+  const [updateInfo, setUpdateInfo] = useState<api.UpdateInfo>()
   const checking = useRef(false)
   async function checkUpdate(manual: boolean) {
-    if (viewer || checking.current || document.querySelector('dialog[open]')) return
+    if (viewer || showSettings || checking.current || document.querySelector('dialog[open]')) return
     checking.current = true
     if (manual) report('正在检查更新…')
     try {
       const version = await api.checkUpdate()
       if (manual) report(version ? '' : '已是最新版本。')
-      if (version && !document.querySelector('dialog[open]')) setUpdateVersion(version)
+      if (version && !document.querySelector('dialog[open]')) setUpdateInfo(version)
     } catch (error) {
       if (manual) report(String(error))
     } finally {
@@ -143,10 +174,10 @@ function App() {
     }
   }
   useEffect(() => {
-    if (!session) return
+    if (!session || showSettings) return
     const timer = window.setTimeout(() => void checkUpdate(false), 3000)
     return () => clearTimeout(timer)
-  }, [session])
+  }, [session, showSettings])
   useEffect(() => {
     const listeners: UnlistenFn[] = []
     let active = true
@@ -195,7 +226,7 @@ function App() {
   useEffect(() => {
     if (!session) return
     const execute = (command: string) => {
-      if (document.querySelector('dialog[open]')) return
+      if (showSettings || document.querySelector('dialog[open]')) return
       const editing = document.activeElement?.matches('input, textarea, [contenteditable=true]')
       if (editing && ['copy','paste','select-all','undo'].includes(command)) {
         document.execCommand(command === 'select-all' ? 'selectAll' : command)
@@ -234,6 +265,13 @@ function App() {
     }
     const menu = (event: Event) => execute((event as CustomEvent<string>).detail)
     const keyDown = (event: KeyboardEvent) => {
+      if (showSettings) {
+        if (event.key.toLowerCase() === 'escape') {
+          event.preventDefault()
+          settings(false)
+        }
+        return
+      }
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || document.querySelector('dialog[open]')) return
       const key = event.key.toLowerCase()
       const editing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable=true]')
@@ -275,12 +313,12 @@ function App() {
     window.addEventListener('mpic-menu', menu)
     window.addEventListener('keydown', keyDown)
     return () => { window.removeEventListener('mpic-menu', menu); window.removeEventListener('keydown', keyDown) }
-  }, [session])
+  }, [session, showSettings])
 
   const title = session?.showRaw ? session.current?.raw?.name : session?.current?.name
   useEffect(() => {
-    if (viewer && title) void frame.setTitle(title).catch(api.notifyError)
-  }, [title])
+    if (viewer && (showSettings || title)) void frame.setTitle(showSettings ? '设置' : title!).catch(api.notifyError)
+  }, [showSettings, title])
   useEffect(() => {
     if (viewer && session?.viewing && !session.current && !plan) closeViewer()
   }, [session, session?.items.length, plan])
@@ -293,8 +331,9 @@ function App() {
     trash, exportFiles: () => { if (session.actionItems.length) setExport(session.actionItems) },
   }
   const openSettings = () => settings(true)
-  return <>
-    {session.viewing && session.current ? <Viewer {...common} showRaw={session.showRaw} toggleRaw={session.toggleRaw}
+  const content = showSettings ? <SettingsPage session={session} close={() => settings(false)} />
+    : session.viewing && session.current ? <Viewer {...common} showRaw={session.showRaw} toggleRaw={session.toggleRaw}
+      filmstripCollapsed={session.filmstripCollapsed} toggleFilmstrip={session.toggleFilmstrip}
       go={session.go} back={session.back} close={closeViewer} openSettings={openSettings} clipboard={session.clipboard} subset={Boolean(session.subset)} />
     : viewer ? null : session.hasSource ? <Gallery {...common} title={session.title} folder={session.folder} quick={session.quick}
       directories={session.directories} temporaryRoot={session.temporaryRoot}
@@ -306,15 +345,16 @@ function App() {
       completed={session.completed} recursive={session.recursive} setRecursive={session.setRecursive}
       query={session.query} updateQuery={session.updateQuery} resetQuery={session.resetQuery} details={session.details}
       loadDetails={() => session.loadDetails()} loadingDetails={session.loadingDetails} focusSearch={session.focusSearch} />
-    : <Welcome session={session} settings={openSettings} />}
+    : <Welcome session={session} settings={openSettings} />
+  return <>
+    {content}
     {plan && <TrashDialog key={plan.id} plan={plan} close={notice => {
       setPlan(undefined)
       if (!notice) return
       if (viewer && !session.current) void frame.emitTo('main', 'trash-notice', notice).catch(api.notifyError)
       else report(notice)
     }} />}
-    {showSettings && <Preferences session={session} close={() => settings(false)} />}
-    {updateVersion && <UpdateDialog session={session} version={updateVersion} close={() => setUpdateVersion(undefined)} />}
+    {updateInfo && <UpdateDialog session={session} update={updateInfo} close={() => setUpdateInfo(undefined)} />}
     {exporting && <ExportDialog items={exporting} onClose={() => setExport(undefined)} />}
     {message && <aside className="mp-message" role="alert">{message}<button aria-label="关闭提示" onClick={() => report('')}><X size={16}/></button></aside>}
     {dropping && <div className="drop-frame" />}

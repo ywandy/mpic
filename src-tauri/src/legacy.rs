@@ -304,7 +304,8 @@ mod tests {
             json!({
                 "folders": ["/Pictures"], "lastFolder": "/Pictures", "recursiveFolders": ["/Pictures"],
                 "positions": {"/Pictures": photo}, "gridWidth": 211.5, "waterfall": true,
-                "autoAdvance": true, "wheelNavigates": true, "historyEnabled": false, "theme": "dark"
+                "autoAdvance": true, "wheelNavigates": true, "historyEnabled": false, "theme": "dark",
+                "filmstripPosition": "bottom"
             })
         );
         let key = entry(&photo).unwrap().key;

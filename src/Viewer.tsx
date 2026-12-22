@@ -2,7 +2,7 @@ import { bin } from './TrashDialog'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import {
-  Check, ChevronLeft, ChevronRight, CircleEllipsis, CircleX, Copy, FolderOpen, Heart,
+  Check, ChevronDown, ChevronLeft, ChevronRight, CircleEllipsis, CircleX, Copy, FolderOpen, Heart,
   Info, LayoutGrid, Play, Scan, Settings, Share, Star, TriangleAlert, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { getInfo, mediaURL, reveal, startDrag } from './bridge'
@@ -70,39 +70,42 @@ function Inspector({ file, props, close }: { file: FileEntry; props: ViewerProps
   </>
 }
 
-function Filmstrip({ items, index, go, clipboard, selected }: ViewerProps) {
+function Filmstrip({ items, index, go, clipboard, selected, settings }: ViewerProps) {
   const track = useRef<HTMLDivElement>(null)
   const [range, setRange] = useState({ start: 0, end: 0 })
-  const pitch = 80
+  const vertical = settings.filmstripPosition !== 'bottom'
+  const pitch = vertical ? 62 : 80
+  const scroll = vertical ? 'scrollTop' : 'scrollLeft'
+  const extent = vertical ? 'clientHeight' : 'clientWidth'
   function measure() {
     const element = track.current!
-    setRange({ start: Math.max(0, Math.floor(element.scrollLeft / pitch) - 3),
-      end: Math.ceil((element.scrollLeft + element.clientWidth) / pitch) + 3 })
+    setRange({ start: Math.max(0, Math.floor(element[scroll] / pitch) - 3),
+      end: Math.ceil((element[scroll] + element[extent]) / pitch) + 3 })
   }
   useLayoutEffect(() => {
     const element = track.current!
     function center() {
-      element.scrollLeft = (index + 0.5) * pitch - element.clientWidth / 2
+      element[scroll] = (index + 0.5) * pitch - element[extent] / 2
       measure()
     }
     center()
     const observer = new ResizeObserver(center)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [index, items.length])
+  }, [index, items.length, settings.filmstripPosition])
 
   return <nav className="vw-strip" aria-label="底片带">
     <div ref={track} className="vw-track" onScroll={measure} onWheel={event => {
-      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
+      if (!vertical && Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
     }}>
-      <div style={{ width: items.length * pitch }}>
+      <div style={{ [vertical ? 'height' : 'width']: items.length * pitch }}>
         {items.slice(range.start, range.end).map((item, offset) => {
           const position = range.start + offset
           const checked = selected.has(item.path)
           const label = [clipboard ? '剪贴板' : item.name, checked && '已选', item.raw && 'RAW + JPG', item.kind === 'video' && '视频',
             item.mark === 'favorite' && '已收藏', item.mark === 'rejected' && '已淘汰', item.stars > 0 && `${item.stars} 星`]
             .filter(Boolean).join('，')
-          return <button key={identity(item)} className="vw-thumb" style={{ left: position * pitch + 5 }} aria-label={label}
+          return <button key={identity(item)} className="vw-thumb" style={{ [vertical ? 'top' : 'left']: position * pitch + 5 }} aria-label={label}
             title={label} aria-current={position === index} tabIndex={position === index ? 0 : -1}
             onClick={() => go(position)} draggable={!clipboard} onDragStart={event => {
               event.preventDefault()
@@ -295,7 +298,6 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     <div ref={photo.stage} className="vw-stage" data-pan={!photo.fitted} {...(!movie && !failed ? photo.pointerEvents : {})}>
       {failed ? <div className="vw-failure" role="alert">
         <TriangleAlert /><strong>{movie ? '无法播放视频' : '无法显示图片'}</strong>
-        <span>请检查文件是否可用，以及系统是否支持此格式。</span>
         {item.raw && <button className="vw-action" onClick={props.toggleRaw}>查看 {file.isRaw ? 'JPG' : 'RAW'}</button>}
         {!clipboard && <button className="vw-action" onClick={() => reveal(file)}>在 Finder 中显示</button>}
       </div> : movie ? <video controls playsInline preload="metadata" ref={video} src={mediaURL(file, 0)}
@@ -305,7 +307,6 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
         {(photo.wantsDetail || photo.original) && <img src={mediaURL(file, 0)} alt={name} style={photo.frame}
           draggable={false} data-native={photo.native} hidden={!photo.original}
           onLoad={event => photo.loadedOriginal(pixels(event.currentTarget))} onError={photo.failedOriginal} />}
-        {photo.detailFailed && <span className="vw-note" role="status">原始像素解码失败，已使用预览</span>}
         {photo.wantsDetail && !photo.original && <span className="vw-note vw-loading" role="status">正在载入原图…</span>}
       </>}
       {!failed && !ready && <span className="vw-loading" role="status">正在载入…</span>}
@@ -354,14 +355,22 @@ export function Viewer(props: ViewerProps) {
   }, [immersive, movie, props.index])
   if (!item) return null
   const file = props.showRaw && item.raw ? item.raw : item
-  return <div className="vw-root" data-immersive={immersive} data-idle={idle} onPointerMove={revealTools} onPointerDown={revealTools} onWheel={revealTools}>
+  const stripAction = props.filmstripCollapsed ? '展开底片带' : '收起底片带'
+  return <div className="vw-root" data-filmstrip={props.settings.filmstripPosition} data-immersive={immersive} data-idle={idle}
+    onPointerMove={revealTools} onPointerDown={revealTools} onWheel={revealTools}>
     <div className="vw-main">
       <Current key={identity(file)} file={file} props={props} swipe={swipe} immersive={immersive}
         setImmersive={setImmersive} inspecting={inspecting} setInspecting={setInspecting} />
       {!immersive && inspecting && <aside className="vw-inspector" aria-label="文件信息">
         <Inspector key={identity(file)} props={props} file={file} close={() => setInspecting(false)} />
       </aside>}
+      {!immersive && <div className="vw-rail">
+        {!props.filmstripCollapsed && <Filmstrip {...props} />}
+        <button className="vw-strip-toggle" title={stripAction} aria-label={stripAction}
+          aria-expanded={!props.filmstripCollapsed} onClick={props.toggleFilmstrip}>
+          <ChevronDown size={16} />
+        </button>
+      </div>}
     </div>
-    {!immersive && <Filmstrip {...props} />}
   </div>
 }

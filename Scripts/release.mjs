@@ -26,6 +26,28 @@ export function prepare(directory, version) {
   writeFileSync(config, JSON.stringify({ ...original, version }, null, 2) + '\n')
 }
 
+function assetUrl(version, name) {
+  return `https://github.com/ywandy/mpic/releases/download/v${version}/${name}`
+}
+
+export function downloads(version) {
+  const packages = [
+    ['macOS 通用版 · DMG', 'mpic-macOS-universal.dmg'],
+    ['macOS 通用版 · ZIP', 'mpic-macOS-universal.zip'],
+    ['Windows x64 · EXE', 'mpic-windows-x64-setup.exe'],
+  ]
+  return [
+    '## 下载安装包',
+    '',
+    '| 平台 | GitHub | 代理 |',
+    '| --- | --- | --- |',
+    ...packages.map(([label, name]) => {
+      const url = assetUrl(version, name)
+      return `| ${label} | [直连下载](${url}) | [代理下载](https://gh-pxy.ywandy.top/${url}) |`
+    }),
+  ].join('\n')
+}
+
 export function manifest(directory, version, publicKey) {
   const key = Buffer.from(Buffer.from(publicKey, 'base64').toString().split('\n')[1], 'base64')
   const verifier = createPublicKey({format: 'jwk', key: {kty: 'OKP', crv: 'Ed25519', x: key.subarray(10).toString('base64url')}})
@@ -45,7 +67,7 @@ export function manifest(directory, version, publicKey) {
       signed.toString('ascii', 0, 2) !== 'ED' || !verify(null, digest, verifier, signed.subarray(10)) ||
       !verify(null, message, verifier, Buffer.from(globalSignature, 'base64')) ||
       !trusted.split('\t').includes(`version:${version}`)) throw new Error(`签名或版本不匹配 ${name}`)
-    return { signature, url: `https://github.com/ywandy/mpic/releases/download/v${version}/${name}` }
+    return { signature, url: assetUrl(version, name) }
   }
   const mac = platform('mpic.app.tar.gz')
   return {
@@ -59,6 +81,7 @@ if (import.meta.main) {
   const operation = process.argv[2]
   const version = releaseVersion(process.env.GITHUB_REF_NAME, process.argv[3])
   if (operation === 'prepare') prepare('src-tauri', version)
+  else if (operation === 'downloads') console.log(downloads(version))
   else if (operation === 'manifest') {
     const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
     writeFileSync('dist/latest.json', JSON.stringify(manifest('dist', version, config.plugins.updater.pubkey), null, 2) + '\n')

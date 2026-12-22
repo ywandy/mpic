@@ -1,7 +1,7 @@
 {
   "app": {
     "windows": [{
-      "label": "main", "title": "mpic", "width": 1120, "height": 740,
+      "label": "main", "title": "拾光", "width": 1120, "height": 740,
       "minWidth": 800, "minHeight": 520, "center": true,
       "transparent": true,
       "windowEffects": {"effects": ["liquidGlassRegular", "sidebar"], "radius": 18},

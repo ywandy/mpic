@@ -106,5 +106,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "mpic $GITHUB_REF_NAME" --generate-notes dist/*
+          downloads=$(node Scripts/release.mjs downloads)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "拾光 (mpic) $GITHUB_REF_NAME" \
+            --notes "$downloads" --generate-notes dist/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

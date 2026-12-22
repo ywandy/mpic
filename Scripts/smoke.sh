@@ -7,6 +7,7 @@ npm run build
 work=$(mktemp -d /private/tmp/mpic-smoke.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 export MPIC_TEST_DIRECTORY="$work/library"
+export MPIC_DISABLE_UPDATE_CHECK=1
 mkdir -p "$work/media/旅行/海边" "$work/media/.隐藏"
 cp Tests/fixtures/exposure.jpg "$work/media/旅行/海边/日落.jpg"
 cp Tests/fixtures/exposure.jpg "$work/media/01 灰阶.jpg"

@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleName</key><string>拾光</string>
+    <key>CFBundleDisplayName</key><string>拾光</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

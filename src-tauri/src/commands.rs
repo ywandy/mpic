@@ -3,7 +3,7 @@ use crate::{
     catalog::{self, FileEntry, Scan},
     export,
     library::Library,
-    media,
+    media, thumbnail_cache,
     viewer_window::{Source, Windows},
 };
 use serde_json::{json, Value};
@@ -501,6 +501,12 @@ pub async fn info(app: AppHandle, file: FileEntry) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub fn clear_thumbnail_cache(app: AppHandle) -> Result<(), String> {
+    let root = app.path().app_cache_dir().map_err(error)?;
+    thumbnail_cache::clear(&root)
+}
+
+#[tauri::command]
 pub async fn export_one(
     window: WebviewWindow,
     app: AppHandle,
@@ -691,9 +697,9 @@ pub async fn set_default(suffix: String) -> Result<(), String> {
         match status {
             0 => Ok(()),
             2 => Err("已取消更改。".into()),
-            _ => Err("系统未完成更改，请将 mpic 安装到应用程序后重试。".into()),
+            _ => Err("系统未完成更改，请将「拾光」安装到应用程序后重试。".into()),
         }
     }
     #[cfg(not(target_os = "macos"))]
-    Err("请在系统的默认应用设置中选择 mpic。".into())
+    Err("请在系统的默认应用设置中选择拾光（mpic）。".into())
 }

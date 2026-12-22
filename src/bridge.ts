@@ -14,11 +14,13 @@ export const exportOne = (file: FileEntry, folder: string, skip: boolean, name?:
   invoke<string | null>('export_one', { file, folder, skip, name })
 export const cancelExport = () => invoke<void>('cancel_export')
 export const loadLibrary = () => invoke<Library>('load_library')
-export const checkUpdate = () => invoke<string | null>('check_update')
+export interface UpdateInfo { version: string; can_install: boolean }
+export const checkUpdate = () => invoke<UpdateInfo | null>('check_update')
 export const installUpdate = (version: string) => invoke<void>('install_update', {version})
 export const setPairState = (jpg: FileEntry, raw: FileEntry, separate: boolean) =>
   invoke<void>('set_pair_state', { jpg, raw, separate })
 export const saveSettings = (settings: Partial<Settings>) => invoke<LibraryChange>('save_settings', { settings })
+export const clearThumbnailCache = () => invoke<void>('clear_thumbnail_cache')
 export const recordChange = (action: 'change' | 'visit' | 'undo' | 'forget', files: FileEntry[], options: {mark?: Mark; stars?: number; path?: string} = {}, pairs: string[][] = []) =>
   invoke<{change: LibraryChange; focus?: string; target?: [string,string]}>('records', { action, files, pairs, ...options })
 export const choose = (kind: 'file' | 'folder') => invoke<Opened>('choose', { kind })

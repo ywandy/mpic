@@ -18,9 +18,9 @@
   },
   "app": {
     "windows": [{
-      "label": "main", "title": "mpic", "width": 1120, "height": 740,
+      "label": "main", "title": "拾光", "width": 1120, "height": 740,
       "minWidth": 800, "minHeight": 520, "center": true,
-      "backgroundColor": "#151719"
+      "backgroundColor": "#19191e"
     }],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self'; img-src 'self' media: http://media.localhost https://media.localhost blob: data:; media-src 'self' media: http://media.localhost https://media.localhost blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'",
@@ -32,7 +32,7 @@
   },
   "bundle": {
     "active": true,
-    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "icon": ["icons/shiguang.png", "icons/shiguang.icns", "icons/shiguang.ico"],
     "category": "Photography",
     "fileAssociations": [
       {"ext":["jpg","jpeg","jpe","png","gif","tif","tiff","bmp","dib","webp","heic","heif","hif","avif","dng","arw","cr2","cr3","nef","raf","rw2"],"name":"图片","role":"Viewer","rank":"Alternate"},

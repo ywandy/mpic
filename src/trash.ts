@@ -31,14 +31,14 @@ export function trashTargets(items: MediaItem[], viewer: boolean, showRaw: boole
 
 export function manifest(plan: Confirmation, include: boolean) {
   const move: FileEntry[] = []
-  const keep: { file: FileEntry; unconfirmed: boolean }[] = []
+  const keep: { file: FileEntry }[] = []
   const optional: number[] = []
   plan.rows.forEach(({ file, other, optional: eligible }, index) => {
     move.push(file)
     if (!other) return
     if (eligible) optional.push(index)
     if (eligible && include) move.push(other)
-    else keep.push({ file: other, unconfirmed: !eligible })
+    else keep.push({ file: other })
   })
   return { move, keep, optional }
 }

@@ -262,7 +262,6 @@ fn validate(seed: &ViewerSeed, source: &Source, access: &Access) -> Result<Sourc
 fn build(app: &AppHandle, label: &str, recent: Option<String>) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
-    config.title = "mpic".into();
     if let Some(previous) = recent.and_then(|name| app.get_webview_window(&name)) {
         if let Some(monitor) = previous.current_monitor()? {
             let scale = monitor.scale_factor();

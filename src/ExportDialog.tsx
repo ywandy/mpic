@@ -185,9 +185,6 @@ export function ExportDialog({ items, onClose }: { items: MediaItem[]; onClose: 
             <option value="skip">跳过</option>
           </select>
         </label>
-        <small className={invalid ? 'export-warning' : undefined}>
-          {invalid ? '请输入有效的文件名，不能以点开头或包含路径。' : '只复制文件，不会覆盖或删除原件。'}
-        </small>
         <div className="export-actions">
           <button type="button" onClick={cancel} disabled={choosing}>取消</button>
           <button type="submit" className="export-primary" disabled={!ready} data-focus={ready || undefined}>导出</button>

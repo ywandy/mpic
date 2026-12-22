@@ -7,6 +7,7 @@ mod export;
 mod library;
 mod media;
 mod protocol;
+mod thumbnail_cache;
 mod trash;
 mod update;
 mod viewer_window;
@@ -24,8 +25,9 @@ unsafe extern "C" {
 
 fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let package = app.package_info();
+    let name = "拾光";
     let about = AboutMetadata {
-        name: Some(package.name.clone()),
+        name: Some(name.into()),
         version: Some(package.version.to_string()),
         #[cfg(target_os = "macos")]
         short_version: Some(String::new()),
@@ -37,14 +39,14 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         )),
         ..Default::default()
     };
-    let application = SubmenuBuilder::new(app, &package.name)
-        .about_with_text(format!("关于 {}", package.name), Some(about))
+    let application = SubmenuBuilder::new(app, name)
+        .about_with_text(format!("关于 {name}"), Some(about))
         .text("update", "检查更新…")
         .separator()
         .text("settings", "设置与默认打开方式…")
         .separator()
-        .hide_with_text("隐藏 mpic")
-        .quit_with_text("退出 mpic")
+        .hide_with_text(format!("隐藏 {name}"))
+        .quit_with_text(format!("退出 {name}"))
         .build()?;
     let file = SubmenuBuilder::new(app, "文件")
         .text("open", "打开文件…")
@@ -149,8 +151,11 @@ fn main() {
     }
     let mut context = tauri::generate_context!();
     if cfg!(feature = "smoke") {
-        context.config_mut().app.windows[0].background_throttling =
+        let window = &mut context.config_mut().app.windows[0];
+        window.background_throttling =
             Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        // WebKit pauses animation frames in fully obscured windows.
+        window.always_on_top = cfg!(target_os = "macos");
     }
     let builder = tauri::Builder::default();
     #[cfg(not(feature = "smoke"))]
@@ -286,14 +291,16 @@ fn main() {
         })
         .register_asynchronous_uri_scheme_protocol("media", |context, request, responder| {
             let app = context.app_handle().clone();
+            let cache_root = app.path().app_cache_dir().ok();
             tauri::async_runtime::spawn_blocking(move || {
                 let scope = &app.state::<Session>().access;
-                let response = protocol::respond(scope, request).unwrap_or_else(|_| {
-                    tauri::http::Response::builder()
-                        .status(404)
-                        .body(Vec::new())
-                        .unwrap()
-                });
+                let response = protocol::respond(scope, request, cache_root.as_deref())
+                    .unwrap_or_else(|_| {
+                        tauri::http::Response::builder()
+                            .status(404)
+                            .body(Vec::new())
+                            .unwrap()
+                    });
                 responder.respond(response);
             });
         })
@@ -318,6 +325,7 @@ fn main() {
             commands::refresh_files,
             commands::children,
             commands::info,
+            commands::clear_thumbnail_cache,
             commands::set_default,
             commands::drag_files,
             commands::copy_files,
@@ -331,7 +339,7 @@ fn main() {
             commands::cancel_export
         ])
         .build(context)
-        .expect("无法启动 mpic")
+        .expect("无法启动拾光")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Opened { urls } => send_paths(

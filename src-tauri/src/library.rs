@@ -24,6 +24,15 @@ enum Theme {
     System,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum FilmstripPosition {
+    Left,
+    Right,
+    #[default]
+    Bottom,
+}
+
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
@@ -37,6 +46,7 @@ struct Settings {
     auto_advance: bool,
     wheel_navigates: bool,
     theme: Theme,
+    filmstrip_position: FilmstripPosition,
     history_enabled: bool,
 }
 
@@ -52,6 +62,7 @@ impl Default for Settings {
             auto_advance: false,
             wheel_navigates: false,
             theme: Theme::default(),
+            filmstrip_position: FilmstripPosition::default(),
             history_enabled: true,
         }
     }
@@ -226,7 +237,8 @@ impl Library {
         let mut settings = serde_json::to_value(&self.store.settings).map_err(|e| e.to_string())?;
         for (key, value) in fields {
             match key.as_str() {
-                "theme" | "historyEnabled" | "wheelNavigates" | "autoAdvance" => (),
+                "theme" | "historyEnabled" | "wheelNavigates" | "autoAdvance"
+                | "filmstripPosition" => (),
                 "gridWidth" | "positions" | "folders" | "lastFolder" | "recursiveFolders"
                 | "waterfall"
                     if label == "main" =>
@@ -481,6 +493,31 @@ mod tests {
         assert_eq!(state["wheelNavigates"], true);
         again.patch("main", json!({"lastFolder":null})).unwrap();
         assert!(again.snapshot()["settings"]["lastFolder"].is_null());
+    }
+
+    #[test]
+    fn filmstrip_position_is_a_shared_preference() {
+        let dir = tempdir().unwrap();
+        let mut db = Library::load(dir.path()).unwrap();
+        db.update(json!({"gridWidth":210})).unwrap();
+        assert_eq!(db.snapshot()["settings"]["filmstripPosition"], "bottom");
+        db.patch("main", json!({"filmstripPosition":"left"}))
+            .unwrap();
+        assert_eq!(db.snapshot()["settings"]["filmstripPosition"], "left");
+        db.patch("viewer-1", json!({"filmstripPosition":"right"}))
+            .unwrap();
+        assert!(db
+            .patch("viewer-1", json!({"filmstripPosition":"top"}))
+            .is_err());
+        assert!(db
+            .patch(
+                "viewer-1",
+                json!({"filmstripPosition":"bottom","gridWidth":112})
+            )
+            .is_err());
+        let saved = Library::load(dir.path()).unwrap().snapshot();
+        assert_eq!(saved["settings"]["filmstripPosition"], "right");
+        assert_eq!(saved["settings"]["gridWidth"], 210.0);
     }
 
     #[test]

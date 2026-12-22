@@ -62,6 +62,7 @@ export interface Settings {
   autoAdvance: boolean
   wheelNavigates: boolean
   theme: 'system' | 'light' | 'dark'
+  filmstripPosition: 'left' | 'right' | 'bottom'
   historyEnabled: boolean
 }
 
@@ -123,6 +124,8 @@ interface Actions {
 
 export interface ViewerProps extends Actions {
   openSettings: () => void
+  filmstripCollapsed: boolean
+  toggleFilmstrip: () => void
   showRaw: boolean
   toggleRaw: () => void
   go: (index: number) => void

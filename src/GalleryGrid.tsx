@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent, ReactNode, RefObject } from 'react'
 import { Check, Folder, Heart, ImageOff, Play, Star, X } from 'lucide-react'
 import { edgeSpeed, hitIndices, rectangle, type Rect } from './marquee'
@@ -10,6 +10,9 @@ const gap = 14
 const caption = 22
 const rowGap = 20
 const padding = 18
+const thumbnailEdge = 420
+const cacheLimit = 16 // At most 10.8 MiB of RGBA pixels outside the rendered tiles.
+type ThumbnailCache = Map<string, HTMLImageElement>
 
 interface Tile {
   index: number
@@ -38,19 +41,18 @@ function layoutTiles(count: number, viewport: number, size: number, aspect?: (in
   return { width, height: Math.max(...bottoms), tiles, lanes }
 }
 
-function visibleTiles(lanes: Tile[][], scroll: number, height: number) {
+function visibleTiles(lanes: Tile[][], start: number, end: number) {
   const visible: Tile[] = []
-  const buffer = Math.max(240, height / 2)
   for (const lane of lanes) {
     let low = 0
     let high = lane.length
     while (low < high) {
       const middle = (low + high) >>> 1
       const tile = lane[middle]
-      if (tile.top + tile.height + caption < scroll - buffer) low = middle + 1
+      if (tile.top + tile.height + caption < start) low = middle + 1
       else high = middle
     }
-    for (let index = low; index < lane.length && lane[index].top < scroll + height + buffer; index++) {
+    for (let index = low; index < lane.length && lane[index].top < end; index++) {
       visible.push(lane[index])
     }
   }
@@ -81,13 +83,37 @@ function durationLabel(duration: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-function Thumbnail({ file, duration, selected }: { file: MediaItem; duration?: number; selected: boolean }) {
+function Thumbnail({ file, duration, selected, cache }: {
+  file: MediaItem; duration?: number; selected: boolean; cache: ThumbnailCache
+}) {
   const [failed, setFailed] = useState(false)
-  const source = useMemo(() => mediaURL(file, 420), [file])
+  const source = useMemo(() => mediaURL(file, thumbnailEdge), [file])
+  const mount = useCallback((host: HTMLSpanElement | null) => {
+    if (!host) return
+    let image = cache.get(source)
+    if (image) cache.delete(source)
+    else {
+      image = new Image()
+      image.alt = ''
+      image.draggable = false
+      image.decoding = 'async'
+      image.src = source
+    }
+    image.onerror = () => setFailed(true)
+    host.append(image)
+    return () => {
+      image.onerror = null
+      image.remove()
+      if (!image.complete || !image.naturalWidth || !image.naturalHeight ||
+          Math.max(image.naturalWidth, image.naturalHeight) > thumbnailEdge) return
+      cache.set(source, image)
+      if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!)
+    }
+  }, [cache, source])
+
   return <>
     <div className="mg-image">
-      {failed ? <ImageOff size={24} aria-label="无法载入缩略图" /> :
-        <img src={source} alt="" draggable={false} decoding="async" onError={() => setFailed(true)} />}
+      {failed ? <ImageOff size={24} aria-label="无法载入缩略图" /> : <span className="mg-thumbnail" ref={mount} />}
       {file.kind === 'video' && <span className="mg-badge"><Play size={11} fill="currentColor" />
         {duration != null && durationLabel(duration)}</span>}
       {(file.raw || file.isRaw) && <span className="mg-badge">{file.raw ? 'RAW + JPG' : 'RAW'}</span>}
@@ -114,6 +140,7 @@ interface GridProps {
 
 export function GalleryGrid({ gallery, search, context, folderMenu, children }: GridProps) {
   const { items, index, selected, settings, details, select, directories } = gallery
+  const [thumbnails] = useState<ThumbnailCache>(() => new Map())
   const [folder, setFolder] = useState<string>()
   const folderCount = directories.length
   const count = folderCount + items.length
@@ -132,7 +159,7 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
   const viewport = useRef<HTMLDivElement>(null)
   const id = useId()
   const [size, setSize] = useState({ width: 0, height: 0 })
-  const [scroll, setScroll] = useState(0)
+  const [scroll, setScroll] = useState({ top: 0, delta: 0 })
   useLayoutEffect(() => {
     const element = viewport.current!
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight })
@@ -161,7 +188,7 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
     const end = current.top + current.height + caption + padding - size.height
     if (start < element.scrollTop || end > element.scrollTop) {
       element.scrollTop = start < element.scrollTop ? start : Math.min(start, end)
-      setScroll(element.scrollTop)
+      setScroll({ top: element.scrollTop, delta: 0 })
     }
   }, [cursor, current?.top, current?.height, size.height])
 
@@ -276,13 +303,25 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
     return () => window.removeEventListener('keydown', handleKey)
   }, [])
 
-  const visible = size.width ? visibleTiles(layout.lanes, scroll, size.height) : []
+  // Keep both sides warm for sudden reversals, then shrink the window after the fling.
+  const base = Math.max(240, size.height * 1.5)
+  const buffer = Math.max(base, Math.min(size.height * 4, Math.abs(scroll.delta) * 7))
+  useEffect(() => {
+    if (buffer === base) return
+    const timer = window.setTimeout(() => setScroll(current => ({ top: current.top, delta: 0 })), 250)
+    return () => clearTimeout(timer)
+  }, [scroll, buffer, base])
+
+  const visible = size.width ? visibleTiles(layout.lanes, scroll.top - buffer, scroll.top + size.height + buffer) : []
   return <div ref={viewport} className="mg-viewport" tabIndex={0} role="listbox" aria-label="图库"
     aria-multiselectable="true" aria-activedescendant={visible.some(tile => tile.index === cursor) ? `${id}-${cursor}` : undefined}
     onPointerDown={start} onPointerMove={move}
     onPointerUp={event => { if (drag.current?.id === event.pointerId) { move(event); end(false) } }}
     onPointerCancel={() => end(true)} onLostPointerCapture={() => end(true)}
-    onScroll={event => setScroll(event.currentTarget.scrollTop)}>
+    onScroll={event => {
+      const top = event.currentTarget.scrollTop
+      setScroll(previous => ({ top, delta: top - previous.top }))
+    }}>
     {count === 0 ? children : <div className="mg-content" style={{ height: layout.height }}>
       {box && <div aria-hidden="true" className="mg-marquee" style={box} />}
       {visible.map(tile => {
@@ -324,7 +363,7 @@ export function GalleryGrid({ gallery, search, context, folderMenu, children }: 
             event.preventDefault()
             startDrag(active ? items.filter(item => selected.has(item.path)) : [file])
           }}>
-          <Thumbnail file={file} selected={active} duration={details[file.path]?.duration} />
+          <Thumbnail file={file} selected={active} duration={details[file.path]?.duration} cache={thumbnails} />
         </div>
       })}
     </div>}
