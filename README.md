@@ -2,11 +2,14 @@
   <img src="src-tauri/icons/shiguang.png" width="96" height="96" alt="">
 </p>
 
-<h1 align="center">Mpic</h1>
+<h1 align="center">Mpic · 看图与选片</h1>
 
 <p align="center">
-  <strong>离线看图与选片工具</strong><br>
-  浏览照片和视频，检查对焦、评星，成对导出 JPG 和 RAW。
+  <strong>看清细节，选出好片。</strong>
+</p>
+
+<p align="center">
+  离线浏览照片和视频，用星级筛选，按需成对导出 JPG 和 RAW。
 </p>
 
 <p align="center">
