@@ -2,7 +2,7 @@
   <img src="src-tauri/icons/shiguang.png" width="96" height="96" alt="">
 </p>
 
-<h1 align="center">Mpic · 看图与选片</h1>
+<h1 align="center">拾光 · Mpic</h1>
 
 <p align="center">
   <strong>看清细节，选出好片。</strong>
@@ -26,7 +26,7 @@
   <a href="https://github.com/ywandy/mpic/issues">反馈</a>
 </p>
 
-![Mpic 图库中的六张样片，显示 RAW 与 JPG 配对、收藏和星级](website/assets/mpic-gallery.jpg)
+![拾光图库中的六张样片，显示 RAW 与 JPG 配对、收藏和星级](website/assets/mpic-gallery.jpg)
 
 ## 下载与安装
 
@@ -37,7 +37,7 @@
 
 - **macOS** 适用于 Apple 芯片和 Intel 机型。
 - **Windows** 运行下载的 `.exe`，按向导安装。需 WebView2。
-- **已有旧版？** 从「Mpic → 检查更新…」升级，或退出应用后手动安装。
+- **已有旧版？** 在应用菜单中选择「检查更新…」，或退出应用后手动安装。
 
 ### macOS 首次打开
 
