@@ -22,6 +22,7 @@ ditto "$app" "$staging/contents/Mpic.app"
 ditto -c -k --keepParent "$app" "$staging/mpic.zip"
 unzip -tq "$staging/mpic.zip"
 ln -s /Applications "$staging/contents/Applications"
+cp website/install-macos.html "$staging/contents/安装说明.html"
 hdiutil create -quiet -volname Mpic -fs HFS+ -format UDZO -srcfolder "$staging/contents" "$staging/mpic.dmg"
 hdiutil verify -quiet "$staging/mpic.dmg"
 if [[ -d dist/Mpic.app ]]; then mv dist/Mpic.app "$staging/previous.app"; fi

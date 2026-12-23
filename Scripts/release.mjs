@@ -45,6 +45,10 @@ export function downloads(version) {
       const url = assetUrl(version, name)
       return `| ${label} | [直连下载](${url}) | [代理下载](https://gh-pxy.ywandy.top/${url}) |`
     }),
+    '',
+    '**macOS**　将 Mpic.app 拖到「应用程序」后打开。若提示「Apple 无法验证」，请先确认来源可信，点「完成」，再到「系统设置 → 隐私与安全性」找到 Mpic，点「仍要打开」。',
+    '',
+    `[查看 macOS 安装图解](https://github.com/ywandy/mpic/blob/v${version}/README.md#macos-首次打开)`,
   ].join('\n')
 }
 

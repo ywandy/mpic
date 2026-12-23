@@ -16,6 +16,7 @@ test('只接受递增的正式版本标签', () => {
 
 test('Release 直连和代理指向当前标签的同一份安装包', () => {
   const notes = downloads('1.2.3')
+  assert.ok(notes.includes('https://github.com/ywandy/mpic/blob/v1.2.3/README.md#macos-首次打开'))
   for (const name of ['mpic-macOS-universal.dmg', 'mpic-macOS-universal.zip', 'mpic-windows-x64-setup.exe']) {
     const url = `https://github.com/ywandy/mpic/releases/download/v1.2.3/${name}`
     assert.ok(notes.includes(`](${url})`))
