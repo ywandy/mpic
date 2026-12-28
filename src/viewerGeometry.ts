@@ -1,52 +1,48 @@
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
-export interface Viewport extends Size { density: number }
-export interface View extends Point { zoom: number | 'actual' }
 
-export const fitView: View = { zoom: 1, x: 0, y: 0 }
-
-export function fitScale(area: Viewport, pixels: Size) {
-  return Math.min(area.width / pixels.width, area.height / pixels.height)
+export interface Area extends Size, Point {
+  windowWidth: number
+  windowHeight: number
+  density: number
+  light: boolean
 }
 
-function bounded(offset: number, overflow: number) {
-  if (overflow <= 0) return 0
-  return Math.max(-overflow / 2, Math.min(overflow / 2, offset))
+export type Input =
+  | { type: 'resize'; area: Area }
+  | { type: 'fit' }
+  | { type: 'actual'; point?: Point }
+  | { type: 'peek'; on: boolean; point?: Point }
+  | { type: 'scale'; factor: number; point?: Point }
+  | { type: 'pan'; x: number; y: number }
+
+export interface Snapshot {
+  frame?: Size & { left: number; top: number }
+  zoom: number
+  fitted: boolean
+  actual: boolean
+  loading: boolean
+  failed: boolean
+  native: boolean
+  fallback: boolean
 }
 
-export function frameFor(area: Viewport, pixels: Size, view: View) {
-  const scale = view.zoom === 'actual' ? 1 / area.density : fitScale(area, pixels) * view.zoom
-  const width = pixels.width * scale
-  const height = pixels.height * scale
-  function origin(overflow: number, offset: number) {
-    const position = bounded(offset, overflow) - overflow / 2
-    return view.zoom === 'actual' ? Math.round(position * area.density) / area.density : position
+// A later Tauri invocation must never overtake an earlier pan, scale or open.
+export function inputQueue(opened: Promise<void>, submit: (inputs: Input[]) => Promise<void>, fail: () => void) {
+  const pending: Input[] = []
+  let busy = true
+  let closed = false
+  function flush() {
+    if (closed || busy || !pending.length) return
+    busy = true
+    void submit(pending.splice(0, 256)).then(ready, reject)
   }
-  return { width, height, left: origin(width - area.width, view.x), top: origin(height - area.height, view.y) }
-}
-
-export function panBy(area: Viewport, pixels: Size, view: View, deltaX: number, deltaY: number): View {
-  const frame = frameFor(area, pixels, view)
-  const overflowX = frame.width - area.width
-  const overflowY = frame.height - area.height
+  function ready() { busy = false; flush() }
+  function reject() { if (!closed) { closed = true; fail() } }
+  void opened.then(ready, reject)
   return {
-    zoom: view.zoom,
-    x: bounded(bounded(view.x, overflowX) + deltaX, overflowX),
-    y: bounded(bounded(view.y, overflowY) + deltaY, overflowY),
-  }
-}
-
-export function zoomAt(area: Viewport, pixels: Size, view: View, zoom: View['zoom'], point?: Point): View {
-  if (zoom === 1) return fitView
-  const before = frameFor(area, pixels, view)
-  const next = frameFor(area, pixels, { ...fitView, zoom })
-  const ratio = next.width / before.width
-  const anchorX = point?.x ?? area.width / 2
-  const anchorY = point?.y ?? area.height / 2
-  return {
-    zoom,
-    x: bounded(anchorX - (anchorX - before.left) * ratio + (next.width - area.width) / 2, next.width - area.width),
-    y: bounded(anchorY - (anchorY - before.top) * ratio + (next.height - area.height) / 2, next.height - area.height),
+    push(input: Input) { if (!closed) { pending.push(input); flush() } },
+    close() { closed = true; pending.length = 0 },
   }
 }
 

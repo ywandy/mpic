@@ -113,14 +113,14 @@ mod platform {
 }
 
 #[cfg(not(target_os = "macos"))]
-mod platform {
+pub(crate) mod platform {
     use super::*;
     use exif::{In, Tag};
     use image::codecs::jpeg::JpegEncoder;
     use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
     use std::io::{Cursor, Read};
 
-    fn decoder(path: &Path) -> Result<(impl ImageDecoder, bool), String> {
+    pub(crate) fn decoder(path: &Path) -> Result<(impl ImageDecoder, bool), String> {
         let metadata = path.metadata().map_err(|_| UNREADABLE)?;
         if !metadata.is_file() || metadata.len() == 0 {
             return Err(UNREADABLE.into());
@@ -266,6 +266,8 @@ mod tests {
         drop(encoder);
         let metadata = info(&path).unwrap();
         assert_eq!(metadata["width"], 420);
+        let native = crate::viewer::decode::decode(&path, [420, 840]).unwrap();
+        assert_eq!(native.rgba.len(), 420 * 840 * 4);
         assert_eq!(metadata["height"], 840);
         assert_eq!(metadata["camera"], "Test Camera");
         assert_eq!(metadata["lens"], "50 mm Prime");

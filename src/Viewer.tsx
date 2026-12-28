@@ -204,7 +204,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
   const [failed, setFailed] = useState(false)
   const [videoReady, setVideoReady] = useState(false)
   const [menu, setMenu] = useState<'rating' | 'files' | null>(null)
-  const photo = usePhoto(!movie && !failed, props.settings.wheelNavigates, delta => {
+  const photo = usePhoto(file, !movie && !failed, props.settings.wheelNavigates, delta => {
     if (items[index + delta]) props.go(index + delta)
   }, swipe)
   const ready = movie ? videoReady : Boolean(photo.preview)
@@ -295,18 +295,18 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
       {popup('files', '文件操作', <CircleEllipsis />)}
     </header>
     <div className="vw-canvas" data-movie={movie}>
-    <div ref={photo.stage} className="vw-stage" data-pan={!photo.fitted} {...(!movie && !failed ? photo.pointerEvents : {})}>
+    <div ref={photo.stage} className="vw-stage" data-gpu={photo.gpu} data-pan={!photo.fitted} {...(!movie && !failed ? photo.pointerEvents : {})}>
       {failed ? <div className="vw-failure" role="alert">
         <TriangleAlert /><strong>{movie ? '无法播放视频' : '无法显示图片'}</strong>
         {item.raw && <button className="vw-action" onClick={props.toggleRaw}>查看 {file.isRaw ? 'JPG' : 'RAW'}</button>}
         {!clipboard && <button className="vw-action" onClick={() => reveal(file)}>在 Finder 中显示</button>}
       </div> : movie ? <video controls playsInline preload="metadata" ref={video} src={mediaURL(file, 0)}
         aria-label={name} onLoadedMetadata={() => setVideoReady(true)} onError={() => setFailed(true)} /> : <>
-        <img src={mediaURL(file, 2048)} alt={name} draggable={false} style={photo.frame} hidden={!photo.preview || Boolean(photo.original)}
+        <img src={mediaURL(file, 2048)} alt={name} draggable={false} style={photo.frame} hidden={!photo.preview || photo.gpu || photo.original}
           onLoad={event => photo.setPreview(pixels(event.currentTarget))} onError={() => setFailed(true)} />
-        {(photo.wantsDetail || photo.original) && <img src={mediaURL(file, 0)} alt={name} style={photo.frame}
+        {photo.fallback && <img src={mediaURL(file, 0)} alt={name} style={photo.frame}
           draggable={false} data-native={photo.native} hidden={!photo.original}
-          onLoad={event => photo.loadedOriginal(pixels(event.currentTarget))} onError={photo.failedOriginal} />}
+          onLoad={photo.loadedOriginal} onError={photo.failedOriginal} />}
         {photo.wantsDetail && !photo.original && <span className="vw-note vw-loading" role="status">正在载入原图…</span>}
       </>}
       {!failed && !ready && <span className="vw-loading" role="status">正在载入…</span>}

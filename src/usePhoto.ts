@@ -1,109 +1,109 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent, RefObject } from 'react'
-import { fitScale, fitView, frameFor, panBy, swipeStep, wheelAction, zoomAt } from './viewerGeometry'
-import type { Point, Size, Swipe, Viewport } from './viewerGeometry'
+import { Channel, invoke } from '@tauri-apps/api/core'
+import { inputQueue, swipeStep, wheelAction } from './viewerGeometry'
+import type { Area, Point, Size, Snapshot, Swipe } from './viewerGeometry'
+import type { FileEntry } from './types'
+
+let generation = 0
+
+function area(element: HTMLElement): Area {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return { x, y, width, height, windowWidth: innerWidth, windowHeight: innerHeight,
+    density: devicePixelRatio, light: document.documentElement.dataset.theme === 'light' }
+}
 
 function localPoint(element: HTMLElement, event: { clientX: number; clientY: number }) {
   const rect = element.getBoundingClientRect()
   return { x: event.clientX - rect.left, y: event.clientY - rect.top }
 }
 
-function useViewport(stage: RefObject<HTMLDivElement | null>) {
-  const [area, setArea] = useState<Viewport>({ width: 1, height: 1, density: window.devicePixelRatio })
-  useLayoutEffect(() => {
-    const element = stage.current!
-    function measure() {
-      setArea({ width: element.clientWidth || 1, height: element.clientHeight || 1, density: window.devicePixelRatio })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    const resolution = matchMedia(`(resolution: ${area.density}dppx)`)
-    resolution.addEventListener('change', measure)
-    return () => {
-      observer.disconnect()
-      resolution.removeEventListener('change', measure)
-    }
-  }, [area.density, stage])
-  return area
-}
-
-export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta: number) => void, swipe: RefObject<Swipe>) {
+export function usePhoto(file: FileEntry, canZoom: boolean, wheelNavigates: boolean, move: (delta: number) => void, swipe: RefObject<Swipe>) {
   const stage = useRef<HTMLDivElement>(null)
-  const area = useViewport(stage)
   const [preview, setPreview] = useState<Size>()
-  const [original, setOriginal] = useState<Size>()
+  const [view, setView] = useState<Snapshot>({
+    zoom: 1, fitted: true, actual: false, loading: false, failed: false, native: false, fallback: false,
+  })
+  const inputs = useRef<ReturnType<typeof inputQueue> | null>(null)
+  const [original, setOriginal] = useState(false)
   const [detailFailed, setDetailFailed] = useState(false)
-  const [view, setView] = useState(fitView)
-  const [pending, setPending] = useState<Point | null>()
-  const [holding, setHolding] = useState(false)
-  const [keyHeld, setKeyHeld] = useState(false)
-  const [pointer, setPointer] = useState<Point>()
   const hover = useRef<Point | undefined>(undefined)
   const drag = useRef<Point | null>(null)
   const holdTimer = useRef<number | undefined>(undefined)
+  const holding = useRef(false)
+  const keyHeld = useRef(false)
   const pinching = useRef(false)
-  const checking = !detailFailed && (holding || keyHeld) && view.zoom !== 'actual'
-  const wantsDetail = !detailFailed && (pending !== undefined || checking || view.zoom !== 1)
-  const pixels = original ?? preview ?? area
-  const actualZoom = 1 / (fitScale(area, pixels) * area.density)
-  const zoom = view.zoom === 'actual' ? actualZoom : view.zoom
-  const displayed = checking && original ? zoomAt(area, pixels, view, 'actual', pointer) : view
-  const frame = frameFor(area, pixels, displayed)
+  const checking = () => holding.current || keyHeld.current
 
-  function fit() {
-    setPending(undefined)
-    setView(fitView)
-  }
-
-  function actual(point?: Point) {
-    if (!preview || detailFailed) return
-    if (original) setView(previous => zoomAt(area, original, previous, 'actual', point))
-    else setPending(point ?? null)
-  }
-
-  function loadedOriginal(size: Size) {
-    setOriginal(size)
-    if (pending !== undefined) {
-      setView(previous => zoomAt(area, size, previous, 'actual', pending ?? undefined))
-      setPending(undefined)
-    }
-  }
-
-  function failedOriginal() {
-    setDetailFailed(true)
-    fit()
-  }
-
-  function scale(factor: number, point?: Point) {
-    if (!canZoom || !preview || checking || !Number.isFinite(factor) || factor <= 0) return
-    setPending(undefined)
-    setView(previous => {
-      const current = previous.zoom === 'actual' ? actualZoom : previous.zoom
-      const next = Math.min(Math.max(16, current), Math.max(Math.min(1, current), current * factor))
-      return zoomAt(area, pixels, previous, next, point)
+  useLayoutEffect(() => {
+    if (!canZoom || !preview) return
+    const element = stage.current!
+    const token = ++generation
+    let active = true
+    const changes = new Channel<Snapshot>(snapshot => {
+      if (!active) return
+      if (!snapshot.fallback) setOriginal(false)
+      setView(snapshot)
     })
-  }
+    const opened = invoke<void>('photo_open', {
+      token, file, area: area(element), preview: [preview.width, preview.height], changes,
+    })
+    const queue = inputQueue(opened, inputs => invoke('photo_input', { token, inputs }), () => {
+      if (active) setDetailFailed(true)
+    })
+    inputs.current = queue
+    function resize() { queue.push({ type: 'resize', area: area(element) }) }
+    const observer = new ResizeObserver(resize)
+    observer.observe(element)
+    const theme = new MutationObserver(resize)
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    let resolution = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    function densityChanged() {
+      resolution = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+      resolution.addEventListener('change', densityChanged, { once: true })
+      resize()
+    }
+    resolution.addEventListener('change', densityChanged, { once: true })
+    window.addEventListener('resize', resize)
+    return () => {
+      active = false
+      inputs.current = null
+      queue.close()
+      observer.disconnect()
+      theme.disconnect()
+      resolution.removeEventListener('change', densityChanged)
+      window.removeEventListener('resize', resize)
+      void invoke('photo_close', { token }).catch(() => {})
+    }
+  }, [canZoom, preview, file.key, file.version, file.path])
 
-  function pan(deltaX: number, deltaY: number) {
-    setView(previous => panBy(area, pixels, previous, deltaX, deltaY))
+  function fit() { inputs.current?.push({ type: 'fit' }) }
+  function actual(point?: Point) {
+    if (!detailFailed && !view.failed) inputs.current?.push({ type: 'actual', point })
   }
-
+  function failedOriginal() { setDetailFailed(true); fit() }
+  function scale(factor: number, point?: Point) {
+    if (canZoom && !checking() && Number.isFinite(factor)) inputs.current?.push({ type: 'scale', factor, point })
+  }
+  function pan(x: number, y: number) { inputs.current?.push({ type: 'pan', x, y }) }
+  function updatePeek() {
+    inputs.current?.push({ type: 'peek', on: checking(), point: hover.current })
+  }
   function release() {
     clearTimeout(holdTimer.current)
     holdTimer.current = undefined
     drag.current = null
-    setHolding(false)
+    if (holding.current) { holding.current = false; updatePeek() }
   }
-
   function peek(pressed: boolean) {
-    if (pressed) setPointer(hover.current)
-    setKeyHeld(pressed)
+    if (pressed && (view.failed || detailFailed || view.actual)) return
+    keyHeld.current = pressed
+    updatePeek()
   }
 
   const pointerEvents = {
     onDoubleClick(event: React.MouseEvent<HTMLDivElement>) {
-      if (view.zoom === 'actual' || pending !== undefined) fit()
+      if (view.actual || (view.loading && view.fitted)) fit()
       else actual(localPoint(event.currentTarget, event))
     },
     onPointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -111,17 +111,17 @@ export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta
       event.currentTarget.setPointerCapture(event.pointerId)
       const point = localPoint(event.currentTarget, event)
       drag.current = hover.current = point
-      if (view.zoom !== 'actual' && !detailFailed) {
+      if (!view.actual && !detailFailed && !view.failed) {
         holdTimer.current = window.setTimeout(() => {
-          setPointer(point)
-          setHolding(true)
+          holding.current = true
+          updatePeek()
         }, 250)
       }
     },
     onPointerMove(event: PointerEvent<HTMLDivElement>) {
       const point = localPoint(event.currentTarget, event)
       hover.current = point
-      if (checking) setPointer(point)
+      if (checking()) updatePeek()
       if (!drag.current) return
       const deltaX = point.x - drag.current.x
       const deltaY = point.y - drag.current.y
@@ -129,7 +129,7 @@ export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta
       clearTimeout(holdTimer.current)
       holdTimer.current = undefined
       drag.current = point
-      if (!checking && view.zoom !== 1) pan(deltaX, deltaY)
+      if (!checking() && !view.fitted) pan(deltaX, deltaY)
     },
     onPointerLeave() { hover.current = undefined },
     onLostPointerCapture: release,
@@ -138,7 +138,7 @@ export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta
   }
 
   function blocked() {
-    return checking || drag.current || document.querySelector('dialog[open], .vw-menu')
+    return checking() || drag.current || document.querySelector('dialog[open], .vw-menu')
   }
 
   const wheel = useEffectEvent((event: WheelEvent) => {
@@ -148,11 +148,11 @@ export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta
     if (event.target instanceof HTMLVideoElement && event.clientY > element.getBoundingClientRect().bottom - 64) return
     event.preventDefault()
     if (pinching.current) return
-    const action = wheelAction(event, wheelNavigates, area.density, swipe.current.trackpad)
+    const action = wheelAction(event, wheelNavigates, window.devicePixelRatio, swipe.current.trackpad)
     if (action === 'pinch') scale(Math.exp(-deltaY * 0.01), localPoint(element, event))
     else if (action === 'navigate') move(Math.sign(deltaY))
     else if (action === 'zoom') scale(1.15 ** -Math.sign(deltaY), localPoint(element, event))
-    else if (view.zoom !== 1 && canZoom) pan(-deltaX, -deltaY)
+    else if (!view.fitted && canZoom) pan(-deltaX, -deltaY)
     else {
       const step = swipeStep(swipe.current, deltaX, deltaY, timeStamp)
       if (step) move(step)
@@ -194,7 +194,7 @@ export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta
     function reset() {
       pinching.current = false
       release()
-      setKeyHeld(false)
+      if (keyHeld.current) { keyHeld.current = false; updatePeek() }
     }
     window.addEventListener('blur', reset)
     window.addEventListener('mpic-scroll-start', beginScroll)
@@ -216,9 +216,10 @@ export function usePhoto(canZoom: boolean, wheelNavigates: boolean, move: (delta
   }, [swipe])
 
   return {
-    stage, preview, setPreview, original, loadedOriginal, failedOriginal, detailFailed,
-    frame, zoom, fit, scale, actual, peek, pointerEvents, wantsDetail,
-    native: displayed.zoom === 'actual', fitted: view.zoom === 1,
-    canEnlarge: zoom < 16, canReduce: zoom > 1,
+    stage, preview, setPreview, original, loadedOriginal: () => setOriginal(true), failedOriginal,
+    frame: view.frame, zoom: view.zoom, fit, scale, actual, peek, pointerEvents,
+    wantsDetail: view.loading || (view.fallback && !original && !detailFailed),
+    native: view.actual, gpu: view.native, fallback: view.fallback && !detailFailed, fitted: view.fitted,
+    detailFailed: view.failed || detailFailed, canEnlarge: view.zoom < 16, canReduce: view.zoom > 1,
   }
 }

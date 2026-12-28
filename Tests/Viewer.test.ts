@@ -1,31 +1,36 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fitView, frameFor, panBy, swipeStep, wheelAction, zoomAt } from '../src/viewerGeometry.ts'
+import { inputQueue, swipeStep, wheelAction } from '../src/viewerGeometry.ts'
+import type { Input } from '../src/viewerGeometry.ts'
 
-const viewport = { width: 900, height: 600, density: 2 }
-const photo = { width: 4000, height: 3000 }
-
-test('适屏完整居中，100% 在 Retina 下按物理像素对齐', () => {
-  assert.deepEqual(frameFor(viewport, photo, fitView), { left: 50, top: 0, width: 800, height: 600 })
-  const actual = zoomAt(viewport, photo, fitView, 'actual', { x: 601, y: 400 })
-  const frame = frameFor(viewport, photo, actual)
-  assert.deepEqual(frame, { left: -776.5, top: -600, width: 2000, height: 1500 })
-  assert.equal(frameFor({ ...viewport, density: 1 }, photo, actual).width, 4000)
+test('预览打开期间保留缩放和拖动的先后顺序，关闭后丢弃未提交事件', async () => {
+  const opening = Promise.withResolvers<void>()
+  const first = Promise.withResolvers<void>()
+  const batches: Input[][] = []
+  const queue = inputQueue(opening.promise, inputs => {
+    batches.push(inputs)
+    return first.promise
+  }, assert.fail)
+  queue.push({ type: 'scale', factor: 1.25 })
+  queue.push({ type: 'pan', x: -10, y: 20 })
+  assert.equal(batches.length, 0)
+  opening.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(batches, [[{ type: 'scale', factor: 1.25 }, { type: 'pan', x: -10, y: 20 }]])
+  queue.push({ type: 'fit' })
+  queue.close()
+  first.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(batches.length, 1)
 })
 
-test('指针缩放保留锚点，平移不露底，回到适屏清除偏移', () => {
-  const zoomed = zoomAt(viewport, photo, fitView, 2, { x: 600, y: 400 })
-  assert.deepEqual(frameFor(viewport, photo, zoomed), { left: -500, top: -400, width: 1600, height: 1200 })
-  const panned = panBy(viewport, photo, zoomed, 2000, -2000)
-  assert.deepEqual(frameFor(viewport, photo, panned), { left: 0, top: -600, width: 1600, height: 1200 })
-  assert.deepEqual(zoomAt(viewport, photo, panned, 1), fitView)
-})
-
-test('小图原像素可以小于适屏，禁止拖离中心', () => {
-  const small = { width: 501, height: 301 }
-  const actual = zoomAt(viewport, small, fitView, 'actual')
-  assert.deepEqual(frameFor(viewport, small, panBy(viewport, small, actual, 30, -40)),
-    { left: 325, top: 225, width: 250.5, height: 150.5 })
+test('输入积压时每批最多 256 个动作且不丢倍率增量', async () => {
+  const batches: number[] = []
+  const queue = inputQueue(Promise.resolve(), async inputs => { batches.push(inputs.length) }, assert.fail)
+  for (let i = 0; i < 300; i++) queue.push({ type: 'scale', factor: 1.01 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(batches, [256, 44])
+  queue.close()
 })
 
 test('横向轻扫越过阈值切一次，惯性结束后可反向切图', () => {

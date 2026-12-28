@@ -216,3 +216,32 @@ int mpic_trash(const char *path, bool restore, char *message, size_t size) {
         return ok ? 0 : 2;
     }
 }
+
+#import <QuartzCore/CAMetalLayer.h>
+
+@interface MPicPhotoView : NSView
+@end
+@implementation MPicPhotoView
+- (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)acceptsFirstResponder { return NO; }
+@end
+
+void *mpic_photo_layer(void *view) {
+    WKWebView *web = (__bridge WKWebView *)view;
+    NSView *parent = web.superview;
+    if (!parent) return NULL;
+    for (NSView *child in parent.subviews) {
+        if ([child isKindOfClass:MPicPhotoView.class]) return (__bridge void *)child.layer;
+    }
+    MPicPhotoView *photo = [[MPicPhotoView alloc] initWithFrame:web.frame];
+    photo.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    photo.wantsLayer = YES;
+    [parent addSubview:photo positioned:NSWindowBelow relativeTo:web];
+    CAMetalLayer *layer = (CAMetalLayer *)photo.layer;
+    if (![layer isKindOfClass:CAMetalLayer.class]) return NULL;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    layer.colorspace = space;
+    if (space) CGColorSpaceRelease(space);
+    return (__bridge void *)layer;
+}

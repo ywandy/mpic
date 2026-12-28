@@ -133,3 +133,42 @@ int mpic_media(const char *path, bool infoOnly, uint32_t limit, uint64_t maxPixe
         }
     }
 }
+
+// Called on the viewer decode worker. Rust owns the destination for the whole call.
+bool mpic_decode_rgba(const char *path, uint32_t width, uint32_t height, uint8_t *pixels) {
+    @autoreleasepool {
+        @try {
+            NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+            id source = CFBridgingRelease(CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL));
+            if (!source) return false;
+            CGImageSourceRef reader = (__bridge CGImageSourceRef)source;
+            size_t index = CGImageSourceGetPrimaryImageIndex(reader);
+            NSDictionary *options = @{
+                (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @NO,
+                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(MAX(width, height))
+            };
+            CGImageRef image = CGImageSourceCreateThumbnailAtIndex(reader, index, (__bridge CFDictionaryRef)options);
+            if (!image) return false;
+            CGContextRef context = NULL;
+            @try {
+                if (CGImageGetWidth(image) != width || CGImageGetHeight(image) != height) return false;
+                CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                if (!space) return false;
+                context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space,
+                    kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                CGColorSpaceRelease(space);
+                if (!context) return false;
+                CGContextSetBlendMode(context, kCGBlendModeCopy);
+                CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+                return true;
+            } @finally {
+                if (context) CGContextRelease(context);
+                CGImageRelease(image);
+            }
+        } @catch (NSException *exception) {
+            return false;
+        }
+    }
+}

@@ -10,6 +10,7 @@ mod protocol;
 mod thumbnail_cache;
 mod trash;
 mod update;
+mod viewer;
 mod viewer_window;
 
 use commands::{send_paths, Session};
@@ -154,10 +155,19 @@ fn main() {
         let window = &mut context.config_mut().app.windows[0];
         window.background_throttling =
             Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
-        // WebKit pauses animation frames in fully obscured windows.
-        window.always_on_top = cfg!(target_os = "macos");
+        if cfg!(feature = "viewer-smoke") {
+            window.visible = false;
+            window.focus = false;
+            window.focusable = false;
+            window.skip_taskbar = true;
+        } else {
+            // The general desktop suite uses requestAnimationFrame, which WebKit suspends when hidden.
+            window.always_on_top = cfg!(target_os = "macos");
+        }
     }
     let builder = tauri::Builder::default();
+    #[cfg(all(target_os = "macos", feature = "viewer-smoke"))]
+    let builder = builder.activate_ignoring_other_apps(false);
     #[cfg(not(feature = "smoke"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         let paths: Vec<_> = args
@@ -220,15 +230,20 @@ fn main() {
         }) {
             eprintln!("无法同步窗口材质：{error}");
         }
-        #[cfg(feature = "smoke")]
+        #[cfg(all(feature = "smoke", not(feature = "viewer-smoke")))]
         window
             .eval(include_str!("../../Tests/desktop-smoke.js"))
             .unwrap();
+        #[cfg(feature = "viewer-smoke")]
+        window
+            .eval(include_str!("../../Tests/viewer-smoke.js"))
+            .unwrap();
     });
-    builder
+    let app = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Pending::default())
         .manage(session)
+        .manage(viewer::Engine::default())
         .menu(menu)
         .on_menu_event(|app, event| {
             let command = event.id().as_ref();
@@ -248,6 +263,7 @@ fn main() {
             let label = window.label();
             let app = window.app_handle();
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                app.state::<viewer::Engine>().close(label, None);
                 viewer_window::destroy(&app.state::<Session>(), label);
                 if label == "main" {
                     app.exit(0);
@@ -291,7 +307,11 @@ fn main() {
         })
         .register_asynchronous_uri_scheme_protocol("media", |context, request, responder| {
             let app = context.app_handle().clone();
-            let cache_root = app.path().app_cache_dir().ok();
+            let cache_root = if cfg!(feature = "viewer-smoke") {
+                None
+            } else {
+                app.path().app_cache_dir().ok()
+            };
             tauri::async_runtime::spawn_blocking(move || {
                 let scope = &app.state::<Session>().access;
                 let response = protocol::respond(scope, request, cache_root.as_deref())
@@ -330,6 +350,9 @@ fn main() {
             commands::drag_files,
             commands::copy_files,
             commands::paste,
+            viewer::photo_open,
+            viewer::photo_input,
+            viewer::photo_close,
             viewer_window::set_pair_state,
             viewer_window::open_viewer,
             viewer_window::take_viewer_seed,
@@ -339,18 +362,24 @@ fn main() {
             commands::cancel_export
         ])
         .build(context)
-        .expect("无法启动 Mpic")
-        .run(|app, event| match event {
-            #[cfg(target_os = "macos")]
-            RunEvent::Opened { urls } => send_paths(
-                app,
-                urls.iter()
-                    .filter_map(|url| url.to_file_path().ok())
-                    .collect(),
-            ),
-            RunEvent::Exit => {
-                app.state::<Session>().clipboard.lock().unwrap().take();
-            }
-            _ => (),
-        });
+        .expect("无法启动 Mpic");
+    #[cfg(all(target_os = "macos", feature = "viewer-smoke"))]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        app
+    };
+    app.run(|app, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => send_paths(
+            app,
+            urls.iter()
+                .filter_map(|url| url.to_file_path().ok())
+                .collect(),
+        ),
+        RunEvent::Exit => {
+            app.state::<Session>().clipboard.lock().unwrap().take();
+        }
+        _ => (),
+    });
 }

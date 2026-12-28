@@ -11,6 +11,7 @@
     "test": "node --experimental-strip-types --test Tests/*.test.ts",
     "test:rust": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:desktop": "bash Scripts/smoke.sh",
+    "test:viewer": "npm run build && node Scripts/viewer-smoke.mjs",
     "tauri": "tauri",
     "package:mac": "bash Scripts/package.sh"
   },

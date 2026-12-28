@@ -50,3 +50,9 @@ git archive --format=zip --output=dist/mpic-website.zip HEAD:website
 两平台都构建成功后，工作流对 `mpic.app.tar.gz` 和 Windows x64 安装包签名，验证文件和版本，生成 `latest.json`，将完整资产上传到草稿后发布。中断后先检查标签、草稿和资产。
 
 签名私钥保存在 Actions Secret `TAURI_SIGNING_PRIVATE_KEY`，加密私钥的口令使用 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请安全备份私钥，客户端只放公钥。更新包签名与 Apple 开发者签名、公证及 Windows 代码签名相互独立。
+
+## 在后台验证照片缩放
+
+安装 FFmpeg 后运行 `npm run test:viewer`。脚本在临时目录生成 2400 万像素的 JPG 和 TIFF，使用独立图库并关闭联网更新。测试窗口隐藏且不可聚焦，macOS 同时禁用应用激活。测试验证缩放、高清纹理接管、Z 键恢复和解码中换图，需要可用的 Metal 或 DX12 设备。隐藏窗口不适合测量显示帧率。
+
+`cargo test --locked --manifest-path src-tauri/Cargo.toml viewer::renderer::tests::offscreen_pixels -- --ignored --exact` 在 GPU 上验证分块边界和裁切，不创建窗口。

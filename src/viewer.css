@@ -275,3 +275,10 @@
 @media (max-width: 920px) {
   .vw-tools { gap: 3px; padding-right: 14px; }
 }
+
+/* Only reveal the native surface after its first complete frame. */
+:root:has(.vw-stage[data-gpu=true]), .vw-root:has(.vw-stage[data-gpu=true]) {
+  background: transparent;
+}
+:root:has(.vw-stage), .vw-root:has(.vw-stage) { transition: none; }
+.vw-stage > img:first-child:not([style]) { width: 100%; height: 100%; object-fit: contain; }

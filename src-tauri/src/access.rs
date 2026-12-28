@@ -50,6 +50,10 @@ impl Access {
             .retain(|_, file| !keys.contains(&file.key));
     }
 
+    pub fn permits(&self, file: &FileEntry) -> bool {
+        self.files.read().unwrap().get(&file.path) == Some(file)
+    }
+
     pub fn contains(&self, path: &str) -> bool {
         self.files.read().unwrap().contains_key(path)
     }

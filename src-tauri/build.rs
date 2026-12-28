@@ -19,6 +19,7 @@ fn main() {
             "WebKit",
             "ImageIO",
             "CoreGraphics",
+            "QuartzCore",
             "AVFoundation",
             "CoreMedia",
             "UniformTypeIdentifiers",

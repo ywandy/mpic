@@ -262,6 +262,8 @@ fn validate(seed: &ViewerSeed, source: &Source, access: &Access) -> Result<Sourc
 fn build(app: &AppHandle, label: &str, recent: Option<String>) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
+    // Keep the native photo surface visible through just the photo stage.
+    config.background_color = Some(tauri::window::Color(0, 0, 0, 0));
     if let Some(previous) = recent.and_then(|name| app.get_webview_window(&name)) {
         if let Some(monitor) = previous.current_monitor()? {
             let scale = monitor.scale_factor();
@@ -350,6 +352,7 @@ pub async fn open_viewer(
         (label, windows.recent.last().cloned(), reuse)
     };
     if reuse {
+        app.state::<crate::viewer::Engine>().close(&label, None);
         if let Some(existing) = app.get_webview_window(&label) {
             let _ = existing.unminimize();
             let _ = existing.set_focus();
