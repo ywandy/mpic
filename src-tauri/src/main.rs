@@ -102,12 +102,6 @@ fn smoke_fixture(window: tauri::WebviewWindow, kind: String) -> Result<(), Strin
     let folder = base.parent().ok_or("missing fixture")?.join("jpg");
     match kind.as_str() {
         "folder" => send_paths(window.app_handle(), vec![folder]),
-        "batch" => send_paths(
-            window.app_handle(),
-            (1..=50)
-                .map(|n| folder.join(format!("{n:03}.jpg")))
-                .collect(),
-        ),
         #[cfg(target_os = "macos")]
         "gallery.png" | "manifest.png" | "viewer.png" => {
             let name = std::ffi::CString::new(kind).unwrap();
