@@ -3,9 +3,11 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import type { ReactNode, RefObject } from 'react'
 import {
   Check, ChevronDown, ChevronLeft, ChevronRight, CircleEllipsis, CircleX, Copy, FolderOpen, Heart,
-  Info, LayoutGrid, Play, Scan, Settings, Share, Star, TriangleAlert, X, ZoomIn, ZoomOut,
+  Info, LayoutGrid, Maximize, Pause, PictureInPicture2, Play, Scan, Settings, Share, Star, TriangleAlert, Volume2, VolumeX,
+  X, ZoomIn, ZoomOut,
 } from 'lucide-react'
-import { getInfo, mediaURL, reveal, startDrag } from './bridge'
+import { getInfo, mediaURL, notifyError, reveal, startDrag } from './bridge'
+import { durationLabel } from './GalleryGrid'
 import type { FileEntry, MediaInfo, MediaItem, ViewerProps } from './types'
 import { usePhoto } from './usePhoto'
 import type { Swipe } from './viewerGeometry'
@@ -185,6 +187,81 @@ function usePrefetch({ items, index }: ViewerProps, enabled: boolean) {
   }, [enabled, next, previous])
 }
 
+// WebKit dims the whole picture behind its own controls, so playback lives in the dock instead.
+function Player({ video, toggle }: { video: RefObject<HTMLVideoElement | null>; toggle: () => void }) {
+  const [state, setState] = useState({ time: 0, duration: 0, paused: true, volume: 1 })
+  const resume = useRef(false)
+  useEffect(() => {
+    const player = video.current!
+    let frame = 0
+    function sync() {
+      cancelAnimationFrame(frame)
+      setState({ time: player.currentTime, duration: player.duration || 0, paused: player.paused && !resume.current,
+        volume: player.muted ? 0 : player.volume })
+      if (!player.paused) frame = requestAnimationFrame(sync)
+    }
+    function fullscreen() { player.controls = document.fullscreenElement === player }
+    const events = ['durationchange', 'play', 'pause', 'seeked', 'timeupdate', 'volumechange']
+    events.forEach(name => player.addEventListener(name, sync))
+    document.addEventListener('fullscreenchange', fullscreen)
+    sync()
+    return () => {
+      cancelAnimationFrame(frame)
+      events.forEach(name => player.removeEventListener(name, sync))
+      document.removeEventListener('fullscreenchange', fullscreen)
+    }
+  }, [video])
+
+  function scrub(event: React.PointerEvent<HTMLInputElement>) {
+    const player = video.current!
+    const slider = event.currentTarget
+    resume.current = !player.paused
+    player.pause()
+    function release() {
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+      slider.blur()
+      if (resume.current && player.isConnected) void player.play().catch(notifyError)
+      resume.current = false
+    }
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+  }
+
+  function setVolume(volume: number) {
+    const player = video.current!
+    player.volume = volume
+    player.muted = volume === 0
+  }
+
+  const { time, duration, paused, volume } = state
+  return <>
+    <button title={paused ? '播放  空格' : '暂停  空格'} disabled={!duration} onClick={toggle}>
+      {paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}</button>
+    <input className="vw-seek" type="range" min={0} max={duration} step="any" value={time} disabled={!duration}
+      aria-label="播放进度" aria-valuetext={durationLabel(time)} onPointerDown={scrub} onChange={event => {
+        const target = event.target.valueAsNumber
+        video.current!.currentTime = target
+        setState(previous => ({ ...previous, time: target }))
+      }} />
+    <span className="vw-time">{durationLabel(time)} / {durationLabel(duration)}</span>
+    <button title={volume ? '静音' : '取消静音'} onClick={() => {
+      const player = video.current!
+      if (volume) player.muted = true
+      else setVolume(player.volume || 1)
+    }}>{volume ? <Volume2 /> : <VolumeX />}</button>
+    <input className="vw-volume" type="range" min={0} max={1} step="any" value={volume} aria-label="音量"
+      onPointerUp={event => event.currentTarget.blur()} onChange={event => setVolume(event.target.valueAsNumber)} />
+    {document.pictureInPictureEnabled && <button className="vw-pip" title="画中画" disabled={!duration} onClick={() => {
+      void (document.pictureInPictureElement ? document.exitPictureInPicture() : video.current!.requestPictureInPicture())
+        .catch(notifyError)
+    }}><PictureInPicture2 /></button>}
+    {document.fullscreenEnabled && <button title="全屏播放" disabled={!duration}
+      onClick={() => void video.current!.requestFullscreen().catch(notifyError)}><Maximize /></button>}
+    <i />
+  </>
+}
+
 interface CurrentProps {
   props: ViewerProps
   file: FileEntry
@@ -220,6 +297,14 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     setImmersive(false)
   }
 
+  function togglePlayback() {
+    const player = video.current
+    if (player?.paused) void player.play().catch(error => {
+      if (error.name !== 'AbortError' && player.isConnected) props.error('无法播放视频')
+    })
+    else player?.pause()
+  }
+
   function closeMenu() {
     toolbar.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus()
     setMenu(null)
@@ -227,7 +312,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
 
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || document.querySelector('dialog[open]') ||
-        (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select')))) return
+        (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input:not(.vw-seek, .vw-volume),textarea,select')))) return
     const key = event.key.toLowerCase()
     let action: (() => void) | undefined
     if (event.metaKey && key === 'i') action = toggleInfo
@@ -237,13 +322,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
     else if (!event.metaKey && key === 'escape') action = menu ? closeMenu : immersive ? () => setImmersive(false) : props.close
     else if (!event.metaKey && key === 'f') action = () => setImmersive(!immersive)
     else if (!event.metaKey && !movie && key === 'z') action = () => photo.peek(true)
-    else if (!event.metaKey && movie && key === ' ' && !(event.target instanceof HTMLButtonElement)) action = () => {
-      const player = video.current
-      if (player?.paused) void player.play().catch(error => {
-        if (error.name !== 'AbortError' && player.isConnected) props.error('无法播放视频')
-      })
-      else player?.pause()
-    }
+    else if (!event.metaKey && movie && key === ' ' && !(event.target instanceof HTMLButtonElement)) action = togglePlayback
     if (!action) return
     event.preventDefault()
     if (event.repeat && !['+', '=', '-', '−'].includes(key)) return
@@ -300,8 +379,8 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
         <TriangleAlert /><strong>{movie ? '无法播放视频' : '无法显示图片'}</strong>
         {item.raw && <button className="vw-action" onClick={props.toggleRaw}>查看 {file.isRaw ? 'JPG' : 'RAW'}</button>}
         {!clipboard && <button className="vw-action" onClick={() => reveal(file)}>在 Finder 中显示</button>}
-      </div> : movie ? <video controls playsInline preload="metadata" ref={video} src={mediaURL(file, 0)}
-        aria-label={name} onLoadedMetadata={() => setVideoReady(true)} onError={() => setFailed(true)} /> : <>
+      </div> : movie ? <video playsInline preload="metadata" ref={video} src={mediaURL(file, 0)}
+        aria-label={name} onClick={togglePlayback} onLoadedMetadata={() => setVideoReady(true)} onError={() => setFailed(true)} /> : <>
         <img src={mediaURL(file, 2048)} alt={name} draggable={false} style={photo.frame} hidden={!photo.preview || photo.gpu || photo.original}
           onLoad={event => photo.setPreview(pixels(event.currentTarget))} onError={() => setFailed(true)} />
         {photo.fallback && <img src={mediaURL(file, 0)} alt={name} style={photo.frame}
@@ -317,6 +396,7 @@ function Current({ props, file, immersive, setImmersive, inspecting, setInspecti
       {!clipboard && <button title={checked ? '取消选择' : '加入选择'} aria-label={checked ? '取消选择当前项' : '加入选择当前项'}
         aria-pressed={checked} onClick={() => props.select(index, false, true)}><Check /></button>}
       <i />
+      {movie && !failed && <Player video={video} toggle={togglePlayback} />}
       {!movie && !failed && <>
         <button title="缩小  −" disabled={!ready || !photo.canReduce} onClick={() => photo.scale(0.8)}><ZoomOut /></button>
         <button className="vw-scale" title="适合窗口  ⌘0" aria-pressed={photo.fitted && !photo.native} onClick={photo.fit}>

@@ -145,7 +145,6 @@ export function usePhoto(file: FileEntry, canZoom: boolean, wheelNavigates: bool
     if (blocked()) return
     const { deltaX, deltaY, timeStamp } = event
     const element = stage.current!
-    if (event.target instanceof HTMLVideoElement && event.clientY > element.getBoundingClientRect().bottom - 64) return
     event.preventDefault()
     if (pinching.current) return
     const action = wheelAction(event, wheelNavigates, window.devicePixelRatio, swipe.current.trackpad)

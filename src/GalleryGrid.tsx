@@ -78,7 +78,7 @@ function adjacent(tiles: Tile[], index: number, key: string) {
   return nearest
 }
 
-function durationLabel(duration: number) {
+export function durationLabel(duration: number) {
   const seconds = Math.round(duration)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }

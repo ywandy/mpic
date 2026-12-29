@@ -129,7 +129,13 @@
 .vw-canvas[data-movie=true] .vw-dock { bottom: 10px; }
 .vw-root[data-immersive=false][data-filmstrip=bottom] .vw-dock { bottom: 32px; }
 .vw-root[data-immersive=false][data-filmstrip=bottom] .vw-canvas[data-movie=true] { padding-bottom: 90px; }
-.vw-root[data-immersive=true] .vw-canvas[data-movie=true] .vw-dock { bottom: 78px; }
+.vw-canvas[data-movie=true] .vw-dock:has(.vw-seek) { width: min(860px, 100% - 24px); }
+.vw-dock input { min-width: 0; margin: 0; }
+.vw-dock .vw-seek { flex: 1; margin-inline: 5px; }
+.vw-dock .vw-volume { width: 64px; margin-right: 5px; }
+.vw-time { flex: none; margin-inline: 3px; font-size: 12px; white-space: nowrap; }
+@container (max-width: 720px) { .vw-dock :is(.vw-volume, .vw-pip) { display: none; } }
+@container (max-width: 600px) { .vw-time { display: none; } }
 @container (max-width: 510px) {
   .vw-dock { gap: 1px; }
   .vw-dock button { min-width: 32px; padding-inline: 4px; }
